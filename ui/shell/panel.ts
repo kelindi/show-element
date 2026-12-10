@@ -171,6 +171,7 @@ export function createPanel() {
 
   return {
     isOpen,
+    open: () => isOpen() || panel.showPopover(),
     close,
     /** Until the menu has been opened once in this browser, introduce the mark when the page loads. */
     introduce() {

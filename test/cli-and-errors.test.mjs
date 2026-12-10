@@ -5,7 +5,7 @@ import { createServer as httpServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { browserPages, fakeOpener, freePort, makeReactProject, makeTempDir, packageRoot, runCli, sendJson, startCli } from './helpers.mjs'
+import { browserPages, fakeOpener, freePort, makeReactProject, makeTempDir, packageRoot, runCli, sendJson, startCli, writeFiles } from './helpers.mjs'
 
 const { version } = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'))
 const newPage = browserPages()
@@ -167,39 +167,70 @@ test('error panels explain render, props, context, async, structured and load fa
   }
 
   await open('AsyncPage.tsx')
-  assert.equal(await alert.getByRole('heading').textContent(), 'This is an async Server Component')
-  assert.match(await alert.textContent(), /Element renders client components — preview a child client component instead\./)
+  assert.equal(await alert.getByRole('heading').textContent(), 'AsyncPage is an async Server Component')
+  assert.match(await alert.textContent(), /Element renders client components\. Open one that it renders instead\./)
+  // Not a failure, so no red dot; the file is named by its project path.
+  assert.equal(await alert.locator('.pe-dot').count(), 0)
+  assert.equal(await alert.locator('.pe-where').textContent(), 'src/AsyncPage.tsx')
 
   await open('ServerOnly.tsx')
   assert.equal(await alert.getByRole('heading').textContent(), 'This component imports server-only code')
-  assert.match(await alert.textContent(), /Server only/i)
   assert.match(await alert.textContent(), /Preview a client component that receives the data as props\./)
 
   await open('Throws.tsx', 'dark')
-  assert.equal(await alert.getByRole('heading').textContent(), 'The default export threw an error')
+  assert.equal(await alert.getByRole('heading').textContent(), 'Throws crashed while rendering')
   assert.match(await alert.textContent(), /Kaboom: the widget exploded/)
-  const stack = alert.locator('details')
-  assert.equal(await stack.evaluate((el) => el.open), false)
-  await stack.locator('summary').click()
-  assert.match(await stack.locator('pre').textContent(), /at Throws/)
-  // Neutral dark card in the dark theme, neutral light card in the light theme.
-  assert.equal(await alert.locator('.pe-card').evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(26, 26, 26)')
+  assert.equal(await alert.locator('.pe-dot').count(), 1)
+  // The stack trace waits behind its button.
+  assert.equal(await alert.locator('.pe-stack').count(), 0)
+  await alert.getByRole('button', { name: 'Stack trace' }).click()
+  assert.match(await alert.locator('.pe-stack').textContent(), /at Throws/)
+  // The panel sits on the page itself: dark in the dark theme, white in the light one.
+  const background = () => frame.locator('html').evaluate((el) => getComputedStyle(el).backgroundColor)
+  assert.equal(await background(), 'rgb(17, 17, 17)')
 
   await open('NeedsProps.tsx')
-  assert.equal(await alert.locator('.pe-card').evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)')
-  assert.equal(await alert.getByRole('heading').textContent(), 'The default export may need props')
-  assert.match(await alert.textContent(), /Props tab of the Element menu/)
+  assert.equal(await background(), 'rgb(255, 255, 255)')
+  assert.equal(await alert.getByRole('heading').textContent(), 'NeedsProps needs props to render')
+  // Set props opens the Props tab of the panel.
+  await alert.getByRole('button', { name: 'Set props' }).click()
+  await page.locator('#pm-tab-props:not([hidden])').waitFor()
 
   await open('NeedsContext.tsx')
-  assert.equal(await alert.getByRole('heading').textContent(), 'The default export needs a context provider')
+  assert.equal(await alert.getByRole('heading').textContent(), 'NeedsContext needs a ThemeProvider around it')
   assert.match(await alert.textContent(), /element\.config\.tsx/)
   assert.match(await alert.textContent(), /<ThemeProvider>\{children\}<\/ThemeProvider>/)
+  await alert.getByRole('button', { name: 'Copy config' }).waitFor()
 
-  // A syntax error is a module-load failure; fixing the file brings the component back.
+  // A syntax error is a module-load failure, shown at its line in the file; fixing the file brings the component back.
   await open('Broken.tsx')
-  assert.equal(await alert.getByRole('heading').textContent(), "Couldn't load Broken.tsx")
+  assert.equal(await alert.getByRole('heading').textContent(), 'Broken.tsx doesn\u2019t compile')
   await alert.getByText(/Unterminated JSX contents/).first().waitFor()
+  assert.match(await alert.locator('.pe-where').textContent(), /^src\/Broken\.tsx\s*line \d+$/)
+  assert.equal(await alert.locator('.pe-row[data-failed]').count(), 1)
   await writeFile(join(project, 'src/Broken.tsx'), 'export default function Broken() { return <p>Fixed now</p> }\n')
   await frame.getByText('Fixed now').waitFor({ timeout: 15000 })
+  await page.close()
+})
+
+test('a project without its dependencies installed gets a warning and the real load error', { timeout: 90000 }, async (t) => {
+  const project = await makeTempDir(t, 'element-not-installed-')
+  await writeFiles(project, {
+    'package.json': JSON.stringify({ name: 'not-installed', private: true, dependencies: { react: '^19', 'react-dom': '^19', sass: '^1' } }),
+    'src/styles.scss': '$ink: #111;\n.styled { color: $ink; }\n',
+    'src/Styled.tsx': "import './styles.scss'\nexport default function Styled() { return <p className=\"styled\">Styled</p> }\n",
+  })
+  const server = await startCli(t, project, ['src/Styled.tsx'])
+  assert.match(server.output(), /lists react and react-dom but its dependencies aren't installed/)
+
+  // Without the socket, Vite's error only reaches the panel by asking for the failed module again.
+  const page = await newPage(t)
+  await page.routeWebSocket(/.*/, (ws) => ws.close())
+  await page.goto(server.url)
+  const alert = page.frameLocator('iframe[title="Component preview"]').getByRole('alert')
+  assert.equal(await alert.getByRole('heading').textContent(), 'Couldn\u2019t load Styled.tsx')
+  // The module that failed is the stylesheet the component imports.
+  assert.equal(await alert.locator('.pe-where').textContent(), 'src/styles.scss')
+  await alert.getByText(/Preprocessor dependency "sass(-embedded)?" not found/).first().waitFor()
   await page.close()
 })

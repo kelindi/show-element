@@ -120,9 +120,10 @@ export async function attachVite(
     try {
       const source = await frameEntrySource({
         css: styles.map((css) => importPath(entry.dir, resolve(root, css))),
-        wrapper: wrapper ? { specifier: importPath(entry.dir, wrapper), fileName: JSON.stringify(basename(wrapper)) } : null,
+        wrapper: wrapper ? { specifier: importPath(entry.dir, wrapper), path: JSON.stringify(toPosix(relative(project, wrapper))) } : null,
         component: importPath(entry.dir, file),
-        fileName: JSON.stringify(basename(file)),
+        path: JSON.stringify(toPosix(relative(project, file))),
+        root: JSON.stringify(toPosix(project)),
         initial: 'null',
         apiUrl: JSON.stringify(session.apiUrl),
         framework: tanstack ? await tanstackFrameSource(tanstack, (path) => importPath(entry.dir, path)) : undefined,

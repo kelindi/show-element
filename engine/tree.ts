@@ -1,5 +1,5 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
-import { basename, join, relative } from 'node:path'
+import { basename, extname, join, relative } from 'node:path'
 import { toPosix } from './project'
 import { readVariants } from './variants'
 
@@ -122,15 +122,21 @@ function tidy(folder: Folder, top = false): Folder {
   return !top && !folder.files.length && folder.folders.length === 1 ? { ...only, name: folder.name + '/' + only.name } : folder
 }
 
-const link = (text: string, path: string, exportName?: string) =>
-  '<a href="?path=' + encodeURIComponent(path) + (exportName ? '&amp;export=' + encodeURIComponent(exportName) : '') + '">' + escape(text) + '</a>'
+const link = (html: string, path: string, exportName?: string) =>
+  '<a href="?path=' + encodeURIComponent(path) + (exportName ? '&amp;export=' + encodeURIComponent(exportName) : '') + '">' + html + '</a>'
+
+/** A file's name with its extension set apart, so the name carries the row: Button<small>.tsx</small>. */
+const fileName = (name: string) => {
+  const ext = extname(name)
+  return escape(name.slice(0, -ext.length || undefined)) + '<small>' + escape(ext) + '</small>'
+}
 
 /** Folders, then files; a file with several component exports lists them beneath it. */
 function rows(folder: Folder): string {
   const folders = folder.folders.map((child) => '<li><span>' + escape(child.name) + '</span>' + rows(child) + '</li>')
   const files = folder.files.map((file) => {
-    const exports = file.exports.length > 1 ? '<ul>' + file.exports.map(({ id, label }) => '<li>' + link(label, file.path, id) + '</li>').join('') + '</ul>' : ''
-    return '<li>' + link(file.name, file.path) + exports + '</li>'
+    const exports = file.exports.length > 1 ? '<ul>' + file.exports.map(({ id, label }) => '<li>' + link(escape(label), file.path, id) + '</li>').join('') + '</ul>' : ''
+    return '<li>' + link(fileName(file.name), file.path) + exports + '</li>'
   })
   return '<ul>' + folders.join('') + files.join('') + '</ul>'
 }

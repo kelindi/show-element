@@ -101,7 +101,8 @@ test(
     await page.locator('#pm-panel[data-placed]').waitFor()
     // The project's own Vite serves this preview, so there is no component tree to go back to.
     await page.getByRole('button', { name: 'Remount', exact: true }).waitFor()
-    assert.equal(await page.getByRole('link', { name: 'All components' }).count(), 0)
+    assert.equal(await page.locator('.pm-all').isHidden(), true)
+    assert.equal(await page.locator('#files').isHidden(), true)
     // With the mark near the top edge the panel hangs below it, fully on screen.
     const panelBox = await panel.boundingBox()
     assert.ok(panelBox.y >= (await trigger.boundingBox()).y + originBox.height - 1)

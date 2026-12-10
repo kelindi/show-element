@@ -1,0 +1,64 @@
+/* The components beside a preview (ui/shell/files.ts): the tree page's rows, compact, down the left edge.
+   While it shows, the stage starts where it ends. Boxes sit 8px in from the edge and text 16px, all the way down. */
+body { --files: 0px }
+body[data-files] { --files: 240px; padding-left: var(--files) }
+
+#files {
+  /* The row being previewed. */
+  --row-here: #ebebeb;
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  width: 240px;
+  background: var(--body);
+  box-shadow: 1px 0 0 var(--ring);
+}
+
+.files-head { flex: none; display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px 0 16px }
+.files-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; color: inherit; text-decoration: none }
+.files-head .pm-icon-btn { width: 28px; height: 28px; color: var(--dim) }
+.files-head .pm-icon-btn:active svg { transform: scale(0.94) }
+#files .pm-filter { flex: none; height: 30px; margin: 0 8px 8px; padding: 0 8px }
+#files .pm-txt { color: var(--text) }
+
+/* The head and the rows are one surface; the rows simply pass under the filter. */
+.files-rows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 8px 16px;
+  scrollbar-width: thin;
+  scrollbar-color: #00000024 transparent;
+  overscroll-behavior: contain;
+}
+.files-rows ul { margin: 0; padding: 0; list-style: none }
+.files-rows ul ul { padding-left: 12px }
+.files-rows :is(a, span) {
+  display: block;
+  height: 28px;
+  padding: 4px 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 20px;
+}
+.files-rows p { min-height: 0; padding: 4px 8px }
+.files-rows span { color: var(--dim) }
+.files-rows a { border-radius: 6px; color: var(--row-ink); text-decoration: none; scroll-margin: 16px 0 }
+.files-rows small { font-size: inherit; color: var(--row-faint) }
+.files-rows a[aria-current] { background: var(--row-here); color: var(--text); font-weight: 500 }
+.files-rows a[aria-current] small { font-weight: 400 }
+.pm .files-rows a:is(:focus-visible, [data-first]) { outline: 0; background: var(--row-hover); color: var(--text) }
+.pm .files-rows a[aria-current]:is(:focus-visible, [data-first]) { background: var(--row-here) }
+@media (hover: hover) and (pointer: fine) {
+  .files-rows a:hover:not([aria-current]) { background: var(--row-hover); color: var(--text) }
+  .files-name:hover { color: var(--dim) }
+}
+
+/* On a narrow screen the list covers the preview rather than squeezing it. */
+@media (max-width: 700px) {
+  body[data-files] { --files: 0px }
+  #files { width: min(280px, 86vw); box-shadow: 0 0 0 1px var(--ring), var(--shadow) }
+}

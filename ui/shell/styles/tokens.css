@@ -30,6 +30,10 @@
   --dim: #6b6b6b;
   --faint: #b4b4b4;
   --soft: #f0f0f0;
+  /* Component rows, on the tree page and beside a preview: text, extension, under the pointer. */
+  --row-ink: #3d3d3d;
+  --row-faint: #a3a3a3;
+  --row-hover: #f4f4f4;
   --soft-hover: #e7e7e7;
   --chip: #ffffff;
   --ring: #00000017;

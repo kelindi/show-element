@@ -271,5 +271,4 @@ test('standalone previews of TanStack Start files explain server functions', { t
   await page.goto(preview.url)
   const frame = frameOf(page)
   await frame.getByRole('heading', { name: 'A server function only runs on the server' }).waitFor()
-  assert.match(await frame.locator('.pe-label').textContent(), /Server only/i)
 })

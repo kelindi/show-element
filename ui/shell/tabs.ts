@@ -28,22 +28,20 @@ export function createTabs() {
       .finished.finally(() => (scroll.style.overflow = ''))
   }
 
-  for (const button of buttons) {
-    button.onclick = (event) => {
-      const next = button.dataset.tab as Tab
-      const animate = byHand(event)
-      if (next === active) return
-      swap(() => {
-        active = next
-        for (const other of buttons) other.setAttribute('aria-selected', String(other === button))
-        for (const tab of ['stage', 'props'] as const) $('#pm-tab-' + tab).hidden = $('#pm-foot-' + tab).hidden = tab !== next
-        scroll.scrollTop = 0
-      }, animate)
-    }
+  function select(next: Tab, animate = false) {
+    if (next === active) return
+    swap(() => {
+      active = next
+      for (const button of buttons) button.setAttribute('aria-selected', String(button.dataset.tab === next))
+      for (const tab of ['stage', 'props'] as const) $('#pm-tab-' + tab).hidden = $('#pm-foot-' + tab).hidden = tab !== next
+      scroll.scrollTop = 0
+    }, animate)
   }
+
+  for (const button of buttons) button.onclick = (event) => select(button.dataset.tab as Tab, byHand(event))
   scroll.addEventListener('scroll', () => dismiss())
 
-  return { swap }
+  return { swap, select }
 }
 
 export type Tabs = ReturnType<typeof createTabs>

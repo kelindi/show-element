@@ -203,7 +203,7 @@ test('show-element compare renders re-exported variants and tells the agent whic
   // Try shows the frame's own error panel.
   await page.locator('.cmp-board[data-id="Broken"] .cmp-cover').click()
   await page.locator('.cmp-board[data-id="Broken"][data-live]').waitFor()
-  await page.frameLocator('iframe[title="Variant Broken"]').getByRole('alert').getByText('may need props').waitFor()
+  await page.frameLocator('iframe[title="Variant Broken"]').getByRole('alert').getByText('needs props to render').waitFor()
   await page.keyboard.press('Escape')
 
   // Fixing it clears the badge.

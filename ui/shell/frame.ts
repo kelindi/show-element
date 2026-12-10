@@ -11,12 +11,15 @@ export interface FrameEvents {
   select(name: string): void
   /** A key was pressed inside the preview. */
   keydown(event: KeyboardEvent): void
+  /** The preview's error panel asked for the Props tab. */
+  props(): void
 }
 
 type FrameMessage =
   | { type: 'show-element:ready'; names?: unknown; auto?: string }
   | { type: 'show-element:exports'; names?: unknown; active?: string }
   | { type: 'show-element:select'; name?: unknown }
+  | { type: 'show-element:props' }
 
 const listed = (names: unknown) => (Array.isArray(names) && names.length ? (names as string[]) : undefined)
 
@@ -37,6 +40,8 @@ export function createFrame(src: string, events: FrameEvents) {
       events.exports(listed(data.names), data.active)
     } else if (data?.type === 'show-element:select' && typeof data.name === 'string') {
       events.select(data.name)
+    } else if (data?.type === 'show-element:props') {
+      events.props()
     }
   })
 
@@ -50,7 +55,8 @@ export function createFrame(src: string, events: FrameEvents) {
     /** Sends the settings to render; nothing is sent before the renderer is ready or the first snapshot. */
     render(state: ShellState, stage: Stage, theme: string, outlines: boolean) {
       if (!ready || state.revision < 0) return
-      post({ type: 'show-element:render', state: { ...state, stage }, theme })
+      // `panel`: error panels may offer what the panel does, such as opening the Props tab.
+      post({ type: 'show-element:render', state: { ...state, stage }, theme, panel: true })
       post({ type: 'show-element:inspect', outlines })
     },
     inspect(outlines: boolean) {

@@ -3,16 +3,13 @@ import { pick } from './kit'
 import type { Store } from './state'
 
 /**
- * The panel header: the file name, or a switcher when the file has several component exports, a link to
- * the component tree where the server has one, and Remount.
+ * The panel header: the file name, or a switcher when the file has several component exports, and Remount.
+ * (Its Components button belongs to ui/shell/files.ts.)
  */
 export function createHeader(store: Store) {
   const fileLabel = $('.pm-file')
   const remount = $('.pm-q-remount')
-  const all = $<HTMLAnchorElement>('.pm-all')
-  const { file, tree } = store.config
-  if (tree) all.href = tree
-  all.hidden = !tree
+  const { file } = store.config
   const exports = pick(
     'Component export',
     () => store.exports.names.map((name) => ({ value: name, label: name })),

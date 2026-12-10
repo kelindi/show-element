@@ -20,8 +20,11 @@ export interface ShellConfig {
   propSchemas?: PropSchemas
   /** element compare: show the session's variants side by side and collect the person's choice. */
   compare?: boolean
-  /** The component tree's URL, where the server has one (standalone previews); the panel header links to it. */
-  tree?: string
+  /**
+   * The component tree, where the server has one (standalone previews): its URL, the project's name, and whether
+   * the list of components beside the preview starts open (it does when the run began on a directory).
+   */
+  tree?: { url: string; name: string; open: boolean }
 }
 
 const source = fileURLToPath(new URL('../ui/shell/', import.meta.url))

@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Plugin } from 'vite'
+import { hasDep, readPackageJson } from './project'
 
 const packages = ['react', 'react-dom'] as const
 type ReactPackage = (typeof packages)[number]
@@ -56,7 +57,19 @@ export function reactSource(root: string): ReactSource {
       )
     }
   }
+  if (fallback.length && declares(root, fallback)) {
+    console.warn(
+      "element: this project's package.json lists " + fallback.join(' and ') + " but its dependencies aren't installed. " +
+        'Run your install (npm install, pnpm install…) first; until then Element uses its own React and other imports can fail.',
+    )
+  }
   return { project, fallback }
+}
+
+/** Whether the project's package.json asks for any of these packages, so their absence means no install yet. */
+function declares(root: string, names: ReactPackage[]): boolean {
+  const pkg = readPackageJson(root)
+  return names.some((name) => hasDep(pkg, name) || Boolean(pkg?.peerDependencies?.[name]))
 }
 
 /** Resolves bare react/react-dom imports from Element's own dependencies, for projects that have none. */

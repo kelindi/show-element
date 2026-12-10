@@ -9,11 +9,13 @@ export interface FrameEntry {
   prelude?: string
   /** Import specifiers of the project's global stylesheets. */
   css: string[]
-  /** element.config: its import specifier and the file name shown when it fails to load. */
-  wrapper: { specifier: string; fileName: string } | null
-  /** The component's import specifier and the file name shown when it fails to load. */
+  /** element.config: its import specifier, and its project path, shown when it fails to load. */
+  wrapper: { specifier: string; path: string } | null
+  /** The component's import specifier, and its project path, which its error panels show. */
   component: string
-  fileName: string
+  path: string
+  /** The project's absolute directory, with forward slashes: error panels name Vite's modules relative to it. */
+  root: string
   /** The state rendered when there is neither a parent frame nor a session API. */
   initial: string
   apiUrl: string
@@ -35,14 +37,14 @@ export async function frameEntrySource(entry: FrameEntry) {
   return [
     runtime,
     entry.prelude ?? '',
-    `let componentExports = {}, config = {}, loadError = null, where = 'load', failed = ${entry.fileName}`,
+    `let componentExports = {}, config = {}, loadError = null, where = 'load', failed = ${entry.path}`,
     'try {',
     ...entry.css.map((specifier) => `  await import(${specifier})`),
     ...(entry.wrapper
       ? [
-          `  where = 'config'; failed = ${entry.wrapper.fileName}`,
+          `  where = 'config'; failed = ${entry.wrapper.path}`,
           `  config = (await import(${entry.wrapper.specifier})).default ?? {}`,
-          `  where = 'load'; failed = ${entry.fileName}`,
+          `  where = 'load'; failed = ${entry.path}`,
         ]
       : []),
     `  componentExports = await import(${entry.component})`,
@@ -51,6 +53,6 @@ export async function frameEntrySource(entry: FrameEntry) {
     '}',
     entry.framework ?? '',
     `const framework = ${entry.framework ? 'previewFramework(config, previewLoaders)' : 'undefined'}`,
-    `mountPreview(componentExports, config?.wrapper, ${entry.initial}, ${entry.apiUrl}, { loadError, where, file: failed, framework })`,
+    `mountPreview(componentExports, config?.wrapper, ${entry.initial}, ${entry.apiUrl}, { loadError, where, path: failed, root: ${entry.root}, framework })`,
   ].join('\n')
 }

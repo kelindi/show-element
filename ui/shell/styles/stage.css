@@ -26,7 +26,7 @@
 #viewport-frame[data-tween] { transition: width 260ms var(--ease-out) }
 #viewport-shell[data-constrained] #viewport-frame {
   width: var(--vp-width);
-  max-width: calc(100vw - 48px);
+  max-width: calc(100vw - 48px - var(--files));
   height: 100%;
   border-radius: 14px;
   box-shadow: 0 0 0 1px var(--line), 0 20px 48px #00000066;

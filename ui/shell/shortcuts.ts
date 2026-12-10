@@ -1,5 +1,6 @@
 import { instantly, typingIn } from './dom'
 import { dismiss } from './kit'
+import type { Files } from './files'
 import type { Panel } from './panel'
 import type { StageControls } from './stage'
 import type { Store } from './state'
@@ -12,8 +13,11 @@ export function escape(panel: Panel) {
   return true
 }
 
-/** Escape closes; D cycles the theme, G toggles the grid and R remounts, outside text fields. All land at once. */
-export function setupShortcuts(store: Store, panel: Panel, stage: StageControls) {
+/**
+ * Escape closes; D cycles the theme, G toggles the grid, R remounts and S shows or hides the components beside
+ * the preview, outside text fields. All land at once.
+ */
+export function setupShortcuts(store: Store, panel: Panel, stage: StageControls, files: Files) {
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       instantly()
@@ -21,7 +25,7 @@ export function setupShortcuts(store: Store, panel: Panel, stage: StageControls)
       return
     }
     if (event.metaKey || event.ctrlKey || event.altKey || typingIn(event.target)) return
-    const keys: Record<string, (() => unknown) | undefined> = { d: stage.cycleTheme, g: stage.toggleGrid, r: store.remount }
+    const keys: Record<string, (() => unknown) | undefined> = { d: stage.cycleTheme, g: stage.toggleGrid, r: store.remount, s: () => files.toggle() }
     const run = keys[event.key.toLowerCase()]
     if (!run) return
     event.preventDefault()

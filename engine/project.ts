@@ -73,6 +73,7 @@ const tailwindPattern = /@import\s+['"]tailwindcss|@tailwind\s|@theme\s/
 interface PackageJson {
   dependencies?: Record<string, string>
   devDependencies?: Record<string, string>
+  peerDependencies?: Record<string, string>
 }
 
 export function readPackageJson(dir: string): PackageJson | null {

@@ -99,15 +99,36 @@ test('a project opens on a tree of its components: filter, keys, previews and th
   await frame.getByTestId('shown').getByText('GhostButton').waitFor()
   assert.equal(new URL(page.url()).searchParams.get('export'), 'GhostButton')
 
-  // The panel header goes back to the tree.
-  await page.getByRole('button', { name: 'Element controls', exact: true }).click()
-  await page.getByRole('link', { name: 'All components' }).click()
-  await rows.first().waitFor()
-  assert.equal(new URL(page.url()).pathname, '/__show_element__/')
-
-  // Clicking a file opens its preview.
-  await page.getByRole('link', { name: 'Invoice.tsx' }).click()
+  // The components stay beside the preview, this one marked, and move to the next one.
+  const files = page.getByRole('navigation', { name: 'Components' })
+  await files.locator('a[aria-current]').waitFor()
+  assert.deepEqual(await texts(files.locator('a[aria-current]')), ['GhostButton'])
+  assert.equal((await texts(files.locator('.files-rows a'))).length, 13)
+  await files.getByRole('link', { name: 'Invoice.tsx' }).click()
   await frame.getByTestId('shown').getByText('Invoice').waitFor()
+  await files.locator('a[aria-current]').waitFor()
+  assert.deepEqual(await texts(files.locator('a[aria-current]')), ['Invoice.tsx'])
+  // Its own filter narrows it, and Enter opens the first match.
+  await files.getByRole('textbox', { name: 'Filter components' }).fill('badge')
+  assert.deepEqual(await texts(files.locator('.files-rows a')), ['Badge.tsx'])
+  await page.keyboard.press('Enter')
+  await frame.getByTestId('shown').getByText('Badge').waitFor()
+
+  // S hides it, and it stays hidden; the panel's Components button brings it back.
+  await files.locator('a[aria-current]').waitFor()
+  await page.keyboard.press('s')
+  assert.equal(await files.isHidden(), true)
+  await page.reload()
+  await frame.getByTestId('shown').getByText('Badge').waitFor()
+  assert.equal(await files.isHidden(), true)
+  await page.getByRole('button', { name: 'Element controls', exact: true }).click()
+  await page.getByRole('button', { name: 'Components', exact: true }).click()
+  await files.locator('a[aria-current]').waitFor()
+
+  // Its heading goes back to the whole tree.
+  await files.getByRole('link', { name: /^element-tree-/ }).click()
+  await page.locator('.tree a').first().waitFor()
+  assert.equal(new URL(page.url()).pathname, '/__show_element__/')
 
   // A subdirectory has its own tree.
   await page.goto(new URL('/__show_element__/?path=src/components', server.url).href)
@@ -119,14 +140,19 @@ test('a project opens on a tree of its components: filter, keys, previews and th
   assert.equal(existsSync(join(project, 'node_modules/.vite/deps')), false)
 })
 
-test('a file preview on the standalone server links to the tree; a comparison does not', { timeout: 90000 }, async (t) => {
+test('a file preview on the standalone server can list the components beside it; a comparison does not', { timeout: 90000 }, async (t) => {
   const project = await makeProject(t)
   const preview = await startCli(t, project, ['src/components/ui/Badge.tsx'])
   const page = await newPage(t)
   await page.goto(preview.url)
+  // A run on one file starts on that file alone.
+  const files = page.getByRole('navigation', { name: 'Components' })
+  await page.frameLocator('iframe[title="Component preview"]').getByTestId('shown').waitFor()
+  assert.equal(await files.isHidden(), true)
   await page.getByRole('button', { name: 'Element controls', exact: true }).click()
-  await page.getByRole('link', { name: 'All components' }).click()
-  await page.getByRole('link', { name: 'Invoice.tsx' }).waitFor()
+  await page.getByRole('button', { name: 'Components', exact: true }).click()
+  await files.getByRole('link', { name: 'Invoice.tsx' }).waitFor()
+  assert.deepEqual(await texts(files.locator('a[aria-current]')), ['Badge.tsx'])
 
   const comparison = await startCli(t, project, ['compare', 'src/components/ui/Button.tsx'], { stream: 'stderr' })
   await page.goto(comparison.url)

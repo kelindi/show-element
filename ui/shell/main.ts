@@ -3,6 +3,7 @@ import type { ShellConfig } from '../../engine/shell'
 import { cliCommand, setupCopyCommand } from './cli-command'
 import { startCompare } from './compare'
 import { $ } from './dom'
+import { createFiles } from './files'
 import { createFrame } from './frame'
 import { createHeader } from './header'
 import { createPanel } from './panel'
@@ -23,6 +24,7 @@ else startPreview(config)
 function startPreview(config: ShellConfig) {
   const store = createStore(config)
   const header = createHeader(store)
+  const files = createFiles(config)
   const panel = createPanel()
   const tabs = createTabs()
   const frame = createFrame(config.frame, {
@@ -35,6 +37,7 @@ function startPreview(config: ShellConfig) {
       if (names) store.exports.names = names
       if (active) store.exports.active = active
       header.sync()
+      files.sync(store.exports.active)
       propsPane.render()
     },
     select(name) {
@@ -43,12 +46,16 @@ function startPreview(config: ShellConfig) {
     keydown(event) {
       if (event.key === 'Escape') escape(panel)
     },
+    props() {
+      panel.open()
+      tabs.select('props')
+    },
   })
   const stage = createStageControls(store, frame)
   const propsPane = createPropsPane(store, tabs.swap)
 
   setupCopyCommand(() => cliCommand(store.state.file || config.file, store.exports.active, store.shownStage(), config.defaultLayout, store.state.props))
-  setupShortcuts(store, panel, stage)
+  setupShortcuts(store, panel, stage, files)
 
   /** Shows the current settings, in the preview and in the panel. */
   function render() {
@@ -56,6 +63,7 @@ function startPreview(config: ShellConfig) {
     const theme = stage.sync(shown)
     if (store.state.export) store.exports.active = store.state.export
     header.sync()
+    files.sync(store.exports.active)
     propsPane.render()
     frame.render(store.state, shown, theme, stage.outlines)
   }

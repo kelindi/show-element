@@ -154,17 +154,26 @@ function projectPlugin(root: string, startPath: string, css: string[], wrapper: 
       return frameEntrySource({
         prelude: "const input = JSON.parse(document.querySelector('#show-element-input').textContent)",
         css: css.map(path => JSON.stringify('/' + path)),
-        wrapper: wrapper ? {specifier: JSON.stringify('/' + wrapper), fileName: JSON.stringify(basename(wrapper))} : null,
+        wrapper: wrapper ? {specifier: JSON.stringify('/' + wrapper), path: JSON.stringify(toPosix(wrapper))} : null,
         // An absolute URL, so Vite doesn't add ?import: the file is then the same module instance that other
         // modules import statically (a TanStack route and the route tree that imports it).
         component: '/* @vite-ignore */ new URL(input.file, location.href).href',
-        fileName: 'input.fileName',
+        path: 'input.path',
+        root: JSON.stringify(toPosix(root)),
         initial: '{export:input.exportName, props:input.props, stage:input.stage, revision:0, resetKey:0}',
         apiUrl: 'input.apiUrl',
         framework: tanstack ? await tanstackFrameSource(tanstack, (file) => JSON.stringify('/' + toPosix(relative(root, file)))) : undefined,
       })
     },
     configureServer(server) {
+      // Every preview's file list asks for the tree, so it is read once per directory until a component changes.
+      const trees = new Map<string, Promise<string>>()
+      const tree = (dir: string) => {
+        if (!trees.has(dir)) trees.set(dir, componentTree(root, dir).catch((error) => (trees.delete(dir), Promise.reject(error))))
+        return trees.get(dir)!
+      }
+      for (const event of ['add', 'unlink', 'addDir', 'unlinkDir']) server.watcher.on(event, () => trees.clear())
+      server.watcher.on('change', (file) => /\.[cm]?[jt]sx?$/.test(file) && trees.clear())
       server.middlewares.use(async (req, res, next) => {
         const url = new URL(req.url ?? '/', 'http://localhost')
         if (url.pathname === '/') {
@@ -184,8 +193,10 @@ function projectPlugin(root: string, startPath: string, css: string[], wrapper: 
           res.setHeader('Content-Type', 'text/html; charset=utf-8')
           res.setHeader('Cache-Control', 'no-store')
           if (info.isDirectory()) {
+            // `rows` asks for the rows alone, for the file list beside a preview.
+            if (url.searchParams.has('rows')) return res.end(await tree(path))
             const name = [basename(root), ...(rel ? rel.split(sep) : [])].join('/')
-            return res.end('<!doctype html>' + await treePage(name, await componentTree(root, path)))
+            return res.end('<!doctype html>' + await treePage(name, await tree(path)))
           }
           if (!info.isFile() || !isComponentFile(rel)) {
             res.statusCode = 404
@@ -202,8 +213,9 @@ function projectPlugin(root: string, startPath: string, css: string[], wrapper: 
             res.end('<!doctype html>' + await shellPage({
               file: basename(rel), path: toPosix(rel), frame: url.pathname + url.search, stage, defaultLayout, exportName: selectedExport,
               props: isStart ? props : {}, propSchemas, apiUrl: session, compare: isStart && compare,
-              // A comparison is one file's page; every other preview can go back to the tree.
-              tree: isStart && compare ? undefined : projectRoute,
+              // A comparison is one file's page; every other preview lists the project's components beside it,
+              // open from the start when the run began on a directory.
+              tree: isStart && compare ? undefined : {url: projectRoute, name: basename(root), open: startPath === ''},
             }))
             return
           }
@@ -212,7 +224,7 @@ function projectPlugin(root: string, startPath: string, css: string[], wrapper: 
             // Vite decodes module URLs with decodeURI, which leaves reserved characters such as the $ in a
             // TanStack route file (posts.$postId.tsx) escaped, so only escape what a path can't contain.
             file: '/' + rel.split(sep).map((part) => encodeURI(part).replace(/[?#]/g, encodeURIComponent)).join('/'),
-            fileName: basename(rel),
+            path: toPosix(rel),
             exportName: selectedExport,
             props: isStart ? props : {},
             apiUrl: session,

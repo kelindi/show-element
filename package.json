@@ -1,6 +1,6 @@
 {
   "name": "show-element",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Preview any React component in isolation, live, with your project's own React, styles and aliases",
   "keywords": [
     "react",
