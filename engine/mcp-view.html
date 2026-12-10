@@ -1,0 +1,204 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- The options view show-element mcp gives chat apps that support MCP Apps: a picture of each option on the
+     compare page, a pick, a note, and a link to the live page. The pick goes to the session and to the chat. -->
+<style>
+  :root { --ink: #141414; --muted: #6b6b6b; --line: #e6e6e6; --well: #f4f4f4; --on: #141414; --on-ink: #fff; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #f0f0f0; --muted: #969696; --line: #ffffff1f; --well: #ffffff12; --on: #f0f0f0; --on-ink: #141414; } }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; color: var(--ink); font: 300 14px/1.45 system-ui, -apple-system, sans-serif; }
+  .wrap { padding: 2px; }
+  .q { font-size: 15px; margin: 0 0 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+  .card { all: unset; cursor: pointer; display: grid; grid-template-rows: auto auto; border-radius: 14px; overflow: hidden;
+    box-shadow: 0 0 0 1px var(--line); transition: box-shadow 160ms ease, transform 160ms ease-out; }
+  @media (hover: hover) and (pointer: fine) { .card:not(:disabled):hover { box-shadow: 0 0 0 1px var(--muted); } }
+  .card:not(:disabled):active { transform: scale(0.98); }
+  .card:focus-visible, .card[aria-pressed="true"], .card[aria-pressed="true"]:hover { box-shadow: 0 0 0 2px var(--on); }
+  .card:disabled { cursor: default; }
+  .shot { background: #fff; height: 150px; display: grid; place-items: center; padding: 8px; }
+  .shot img { display: block; max-width: 100%; max-height: 100%; opacity: 0; transition: opacity 200ms ease-out; }
+  .shot img.loaded { opacity: 1; }
+  .meta { display: flex; gap: 8px; padding: 10px 12px 12px; font-size: 13px; }
+  .id { flex: none; }
+  .cap { color: var(--muted); }
+  .reply { display: flex; gap: 8px; margin-top: 12px; }
+  .reply input { flex: 1; min-width: 0; height: 38px; border: 0; border-radius: 10px; padding: 0 12px; background: var(--well); color: inherit; font: inherit; outline: none; }
+  .reply input:focus-visible { box-shadow: 0 0 0 1px var(--muted); }
+  .reply button { height: 38px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--on); color: var(--on-ink); font: inherit; cursor: pointer; transition: opacity 160ms ease, transform 160ms ease-out; }
+  .reply button:active { transform: scale(0.97); }
+  .reply button:disabled { opacity: .35; cursor: default; transform: none; }
+  .foot { display: flex; justify-content: space-between; gap: 12px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .foot a { color: inherit; text-decoration: none; cursor: pointer; flex: none; }
+  .foot a:hover { color: var(--ink); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="q" id="q">Loading the options…</p>
+  <div class="grid" id="grid" role="group" aria-label="Options"></div>
+  <form class="reply" id="reply" hidden>
+    <input id="note" placeholder="Add a note" autocomplete="off" aria-label="Note">
+    <button id="send" type="submit" disabled>Send</button>
+  </form>
+  <div class="foot" id="foot" hidden><span id="status"></span><a id="live" role="link" tabindex="0">Open live</a></div>
+</div>
+<script>
+  const $ = (id) => document.getElementById(id)
+  let next = 1
+  const pending = new Map()
+  const send = (message) => window.parent.postMessage({ jsonrpc: '2.0', ...message }, '*')
+  const request = (method, params) => new Promise((resolve, reject) => {
+    const id = next++
+    pending.set(id, { resolve, reject })
+    send({ id, method, params })
+  })
+  /** Calls one of the server's tools; rejects with its message when the tool reports an error. */
+  const call = async (name, args) => {
+    const result = await request('tools/call', { name, arguments: args })
+    if (result && result.isError) throw new Error((result.content && result.content[0] && result.content[0].text) || 'Failed.')
+    return result && result.structuredContent
+  }
+  const size = () => send({ method: 'ui/notifications/size-changed', params: { height: document.documentElement.scrollHeight } })
+  let data = null, picked = null, done = false
+
+  function render(options) {
+    data = options
+    $('q').textContent = options.question || 'Pick one'
+    $('grid').replaceChildren(...options.variants.map((variant) => {
+      const card = document.createElement('button')
+      card.className = 'card'
+      card.type = 'button'
+      card.setAttribute('aria-pressed', 'false')
+      card.dataset.id = variant.id
+      const shot = document.createElement('div')
+      shot.className = 'shot'
+      const meta = document.createElement('div')
+      meta.className = 'meta'
+      const id = document.createElement('span')
+      id.className = 'id'
+      id.textContent = variant.id
+      const caption = document.createElement('span')
+      caption.className = 'cap'
+      caption.textContent = variant.caption || ''
+      meta.append(id, caption)
+      card.append(shot, meta)
+      card.onclick = () => choose(picked === variant.id ? null : variant.id)
+      return card
+    }))
+    $('reply').hidden = false
+    $('foot').hidden = false
+    size()
+    showPictures()
+    watchChoice()
+  }
+
+  async function showPictures() {
+    try {
+      const { pictures, scale } = await call('compare_pictures', { api: data.api })
+      for (const card of $('grid').children) {
+        const src = pictures[card.dataset.id]
+        if (!src) continue
+        const img = document.createElement('img')
+        img.alt = 'Option ' + card.dataset.id
+        img.onload = () => {
+          img.style.width = img.naturalWidth / scale + 'px'
+          img.classList.add('loaded')
+          size()
+        }
+        img.src = src
+        card.querySelector('.shot').replaceChildren(img)
+      }
+    } catch (error) {
+      for (const shot of document.querySelectorAll('.shot')) shot.hidden = true
+      if (!done) $('status').textContent = error.message
+      size()
+    }
+  }
+
+  function choose(id) {
+    if (done) return
+    picked = id
+    for (const card of $('grid').children) card.setAttribute('aria-pressed', String(card.dataset.id === id))
+    update()
+  }
+  function update() { $('send').disabled = done || (!picked && !$('note').value.trim()) }
+  $('note').oninput = update
+
+  /** Shows the answer and locks the view. */
+  function settle(go, comment, status) {
+    choose(go)
+    done = true
+    for (const card of $('grid').children) card.disabled = true
+    $('note').value = comment || ''
+    $('note').disabled = true
+    update()
+    $('status').textContent = status
+  }
+
+  const answerText = (go, comment) => (go ? 'Go with ' + go : 'None of these') + (comment ? ': ' + comment : '')
+
+  $('reply').onsubmit = async (event) => {
+    event.preventDefault()
+    if (done) return
+    const go = picked, comment = $('note').value.trim()
+    const text = answerText(go, comment)
+    settle(go, comment, 'Sending…')
+    try {
+      await call('send_choice', { api: data.api, go, comment })
+    } catch (error) {
+      // The compare page has closed; the chat still gets the answer.
+    }
+    $('status').textContent = 'Sent: ' + text
+    await request('ui/message', { role: 'user', content: [{ type: 'text', text }] })
+      .catch((error) => { $('status').textContent = 'Could not send: ' + ((error && error.message) || error) })
+  }
+
+  // An answer given on the live page counts too. One that was there before this view opened (a chat reopened
+  // later) is only shown, not sent again.
+  async function watchChoice() {
+    let wait = 0
+    while (!done) {
+      let result
+      try {
+        result = await call('await_choice', { api: data.api, wait })
+      } catch (error) {
+        if (!done) $('status').textContent = 'The compare page has closed.'
+        return
+      }
+      const choice = result && result.choice
+      if (choice && !done) settle(choice.go, choice.comment, (wait ? 'Answered on the live page: ' : 'Answered: ') + answerText(choice.go, choice.comment))
+      wait = 50
+    }
+  }
+
+  const openLive = () => data && request('ui/open-link', { url: data.previewUrl }).catch(() => {})
+  $('live').onclick = openLive
+  $('live').onkeydown = (event) => { if (event.key === 'Enter') openLive() }
+
+  window.addEventListener('message', (event) => {
+    const message = event.data
+    if (!message || message.jsonrpc !== '2.0') return
+    if (message.id != null && !message.method && pending.has(message.id)) {
+      const { resolve, reject } = pending.get(message.id)
+      pending.delete(message.id)
+      return message.error ? reject(new Error(message.error.message)) : resolve(message.result)
+    }
+    if (message.method === 'ui/notifications/tool-result') {
+      const options = message.params && message.params.structuredContent
+      if (options && options.variants && !data) render(options)
+    } else if (message.id != null && message.method) {
+      // Requests from the host this view doesn't use (such as teardown) get an empty answer.
+      send({ id: message.id, result: {} })
+    }
+  })
+  request('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'show-element', version: '__VERSION__' }, appCapabilities: {} })
+    .then(() => { send({ method: 'ui/notifications/initialized', params: {} }); size() })
+    .catch(() => { $('q').textContent = 'This chat app could not open the options.' })
+  new ResizeObserver(size).observe(document.body)
+</script>
+</body>
+</html>

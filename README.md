@@ -41,6 +41,12 @@ Install the agent skills for Claude Code, Codex, Cursor, and other agents: `prev
 npx skills add kelindi/show-element
 ```
 
+In chat apps that show MCP Apps views, such as Claude desktop, `show-element mcp` puts the options in the chat as pictures to pick from, with a link to the live page. It photographs them with your installed Chrome, Edge, Brave or Chromium.
+
+```json
+{ "mcpServers": { "show-element": { "command": "npx", "args": ["-y", "show-element", "mcp"] } } }
+```
+
 Each file preview also prints a local session `API` URL (`GET`, `PATCH`, `POST /reset`) for updating props, exports, or stage live.
 
 ## CLI options

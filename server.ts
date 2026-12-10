@@ -23,6 +23,7 @@ import { projectReact, reactFallbackPlugin, reactSource } from './engine/react'
 export const usage = `Usage: show-element [directory] [options]
        show-element <Component.tsx | Component.jsx> [options]
        show-element compare <Variants.tsx> [options]
+       show-element mcp
 
 Run it in your project and pick a component: with no arguments, or with a
 directory, Element opens a tree of every component it can preview. With a file
@@ -57,6 +58,12 @@ everything else goes to stderr, including a line for each variant that fails to 
                         in every set, with a switch between the sets
   --keep                Keep running: print each answer as a line of JSON, and start
                         a new round whenever the file changes
+
+show-element mcp runs an MCP server on stdio for chat apps that show MCP Apps views,
+such as Claude desktop. Its show_compare tool takes the API URL of a running comparison
+and shows the options in the chat as pictures to pick from, with a link to the live page.
+The pictures are taken with your installed Chrome, Edge, Brave or Chromium
+(SHOW_ELEMENT_BROWSER picks the executable).
 
 Session API (the printed API URL; send JSON with Content-Type: application/json):
   GET   <api>           Current props, export and stage

@@ -52,6 +52,9 @@ npx show-element compare .element/scratch/checkout-cta.tsx --question "Which che
 - It opens the page in the person's browser, prints `Preview <url>` (or `Element <url>`) and `API <url>` on stderr,
   then waits. Run it in the background or with a long timeout: it only ends when the person answers.
 - If your environment has its own browser or preview pane, pass `--no-open` and open the URL there instead.
+- If you have the `show_compare` tool (from `show-element mcp`), pass `--no-open` and call it with the API URL:
+  the options appear in the chat as pictures to pick from, with a link to the live page. The answer still
+  arrives on stdout, and also as the person's next message.
 - Check the command's stderr before pointing the person at the page. A variant that fails to render prints
   `element compare: B failed: <error>`, once per round. The page finds errors by rendering, so they show up a few
   seconds after it opens. Fix the scratch file and save; the page updates in place. Don't hand the person a
