@@ -35,7 +35,7 @@ npx show-element compare .element/scratch/checkout-cta.tsx --question "Which che
 # {"file":".element/scratch/checkout-cta.tsx","go":"B","comment":"but with A's headline","viewing":{"device":"desktop","theme":"light","state":null}}
 ```
 
-Install the agent skill for Claude Code, Codex, Cursor, and other agents:
+Install the agent skills for Claude Code, Codex, Cursor, and other agents: `preview-component` opens what the agent builds in the state that matters, and `compare-variants` shows you options to pick from.
 
 ```sh
 npx skills add kelindi/show-element

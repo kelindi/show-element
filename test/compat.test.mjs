@@ -116,7 +116,7 @@ test('the npm package contains only what the CLI needs at runtime', () => {
   })
   assert.equal(result.status, 0, result.stderr)
   const files = JSON.parse(result.stdout)[0].files.map((file) => file.path)
-  for (const required of ['package.json', 'README.md', 'LICENSE', 'bin/show-element.mjs', 'server.ts', 'engine/render.js', 'engine/react-deps.js', 'engine/vite/attach.ts', 'engine/shell.ts', 'ui/shell/index.html', 'ui/shell/main.ts', 'ui/shell/styles/index.css', 'skills/compare-variants/SKILL.md']) {
+  for (const required of ['package.json', 'README.md', 'LICENSE', 'bin/show-element.mjs', 'server.ts', 'engine/render.js', 'engine/react-deps.js', 'engine/vite/attach.ts', 'engine/shell.ts', 'ui/shell/index.html', 'ui/shell/main.ts', 'ui/shell/styles/index.css', 'skills/compare-variants/SKILL.md', 'skills/preview-component/SKILL.md']) {
     assert.ok(files.includes(required), required + ' is packed')
   }
   const unexpected = files.filter((file) => !/^(?:package\.json|README\.md|LICENSE(?:\.\w+)?|bin\/|server\.ts$|engine\/|ui\/|skills\/)/.test(file))
