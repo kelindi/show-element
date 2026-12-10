@@ -1,0 +1,205 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { createServer as httpServer } from 'node:http'
+import { readFileSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { browserPages, fakeOpener, freePort, makeReactProject, makeTempDir, packageRoot, runCli, sendJson, startCli } from './helpers.mjs'
+
+const { version } = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'))
+const newPage = browserPages()
+
+const makeProject = (t) =>
+  makeReactProject(t, 'element-cli-errors-', 'cli-fixture', {
+    'src/Greeting.jsx': `
+      import { useState } from 'react'
+      export default function Greeting({ name = 'World', excited = false }) {
+        const [clicks, setClicks] = useState(0)
+        return <button onClick={() => setClicks(c => c + 1)}>Hello {name}{excited ? '!' : '.'} {clicks}</button>
+      }
+    `,
+    'src/Legacy.js': `export function Legacy({ label = 'From JS' }) { return <em data-testid="legacy">{label}</em> }`,
+    'src/Throws.tsx': `export default function Throws() { throw new Error('Kaboom: the widget exploded') }`,
+    'src/NeedsProps.tsx': `export default function NeedsProps({ user }: { user: { name: string } }) { return <p>{user.name}</p> }`,
+    'src/NeedsContext.tsx': `
+      import { createContext, useContext } from 'react'
+      const Theme = createContext<null | { color: string }>(null)
+      export default function NeedsContext() {
+        const theme = useContext(Theme)
+        if (!theme) throw new Error('useTheme must be used within a ThemeProvider')
+        return <p>{theme.color}</p>
+      }
+    `,
+    'src/AsyncPage.tsx': `export default async function AsyncPage() { return <p>{await Promise.resolve('data')}</p> }`,
+    'src/ServerOnly.tsx': `
+      const error = new Error('server-only cannot be imported from a Client Component module.')
+      ;(error as any).showElement = { kind: 'server-only', title: 'This component imports server-only code', hint: 'Preview a client component that receives the data as props.' }
+      throw error
+      export default function ServerOnly() { return <p>never</p> }
+    `,
+    'src/Broken.tsx': `export default function Broken() {\n  return <div>unclosed\n}\n`,
+  })
+
+test('CLI prints version and help, and rejects bad input clearly', async (t) => {
+  for (const flag of ['--version', '-v']) {
+    const result = runCli([flag])
+    assert.equal(result.code, 0)
+    assert.equal(result.stdout.trim(), version)
+  }
+  for (const flag of ['--help', '-h']) {
+    const result = runCli([flag])
+    assert.equal(result.code, 0)
+    // The no-argument form comes first, then the file form.
+    assert.match(result.stdout, /^Usage: show-element \[directory\] \[options\]\n +show-element <Component\.tsx/)
+    for (const option of ['--props', '--export', '--port', '--open', '--no-open', '--server', '--version', 'Session API']) {
+      assert.ok(result.stdout.includes(option), option + ' is documented')
+    }
+  }
+
+  const project = await makeProject(t)
+  const component = join(project, 'src/Greeting.jsx')
+  const failures = [
+    [['--bogus', component], /^element: Unknown option --bogus\.\nRun show-element --help for usage\.\n$/],
+    [['-x'], /Unknown option -x\./],
+    [[component, '--port'], /--port needs a value\./],
+    [[component, '--open=yes'], /--open does not take a value\./],
+    [[component, '--port', '70000'], /--port expects a number from 1 to 65535\./],
+    [[component, '--port', '4000', '--server', 'http://localhost:5173'], /Use either --server or --port/],
+    [[join(project, 'src/Missing.tsx')], /No such file or directory: .*Missing\.tsx/],
+    [[join(project, 'package.json')], /previews \.tsx, \.jsx and \.js component files or a directory, not package\.json/],
+    [[component, component], /Expected one file or directory, got 2/],
+    [[component, '--props', '{oops'], /--props expects a JSON object/],
+    [[component, '--theme', 'neon'], /--theme must be system, light, or dark/],
+    [[component, '--layout', 'wide'], /--layout must be centered, padded, or full/],
+  ]
+  for (const [args, pattern] of failures) {
+    const result = runCli(args)
+    assert.equal(result.code, 1, args.join(' '))
+    assert.match(result.stderr, pattern)
+  }
+  const empty = await makeTempDir(t, 'element-cli-empty-')
+  const noTarget = runCli([], { cwd: empty })
+  assert.equal(noTarget.code, 1)
+  assert.match(noTarget.stderr, /Pass a component file or a project directory/)
+})
+
+test('--port reports a port that is already in use', { timeout: 30000 }, async (t) => {
+  const project = await makeProject(t)
+  const busy = httpServer()
+  busy.listen(0, '127.0.0.1')
+  await once(busy, 'listening')
+  t.after(() => new Promise((resolve) => busy.close(resolve)))
+  const port = busy.address().port
+  const result = runCli(['src/Greeting.jsx', '--port', String(port)], { cwd: project })
+  assert.equal(result.code, 1)
+  assert.match(result.stderr, new RegExp('Port ' + port + ' is already in use'))
+})
+
+test(
+  'standalone .jsx preview uses --port, --open and the session API',
+  { timeout: 90000 },
+  async (t) => {
+    const project = await makeProject(t)
+    const opener = await fakeOpener(t)
+    const port = await freePort()
+    const server = await startCli(
+      t,
+      project,
+      ['src/Greeting.jsx', '--port', String(port), '--open', '--props', '{"name":"Element"}'],
+      { withApi: true, opener },
+    )
+    assert.equal(server.url, 'http://127.0.0.1:' + port + '/')
+    assert.match(server.api, /^http:\/\/127\.0\.0\.1:\d+\/api\/previews\/[\w-]+$/)
+    assert.equal(await opener.opened(), server.url)
+
+    const initial = await (await fetch(server.api)).json()
+    assert.equal(initial.file, 'src/Greeting.jsx')
+    assert.deepEqual(initial.props, { name: 'Element' })
+
+    const page = await newPage(t)
+    await page.goto(server.url)
+    const frame = page.frameLocator('iframe[title="Component preview"]')
+    await frame.getByRole('button', { name: 'Hello Element. 0' }).click()
+    await frame.getByRole('button', { name: 'Hello Element. 1' }).waitFor()
+
+    // PATCH merges props and reaches the open page; hook state survives.
+    const updated = await sendJson(server.api, { props: { excited: true }, stage: { theme: 'dark' } })
+    assert.equal(updated.status, 200)
+    assert.deepEqual((await updated.json()).props, { name: 'Element', excited: true })
+    await frame.getByRole('button', { name: 'Hello Element! 1' }).waitFor()
+    await frame.locator('html.dark').waitFor()
+
+    // Reset remounts with the current props.
+    const reset = await fetch(server.api + '/reset', { method: 'POST' })
+    assert.equal(reset.status, 200)
+    assert.equal((await reset.json()).resetKey, 1)
+    await frame.getByRole('button', { name: 'Hello Element! 0' }).waitFor()
+
+    // Edits from the Props tab go through the same session.
+    await page.getByRole('button', { name: 'Element controls', exact: true }).click()
+    await page.getByRole('tab', { name: /Props/ }).click()
+    await page.getByRole('textbox', { name: 'name', exact: true }).fill('Agent')
+    await frame.getByRole('button', { name: 'Hello Agent! 0' }).waitFor()
+    for (let i = 0; i < 50; i++) {
+      if ((await (await fetch(server.api)).json()).props.name === 'Agent') break
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    assert.equal((await (await fetch(server.api)).json()).props.name, 'Agent')
+
+    // A .js component with JSX renders too.
+    await page.goto(new URL('/__show_element__/?path=src/Legacy.js', server.url).href)
+    assert.equal(await frame.getByTestId('legacy').textContent(), 'From JS')
+    await page.close()
+  },
+)
+
+test('error panels explain render, props, context, async, structured and load failures', { timeout: 120000 }, async (t) => {
+  const project = await makeProject(t)
+  const server = await startCli(t, project, ['src/Greeting.jsx'], { withApi: true })
+  const page = await newPage(t)
+  const frame = page.frameLocator('iframe[title="Component preview"]')
+  const alert = frame.getByRole('alert')
+  const open = async (file, scheme = 'light') => {
+    await page.emulateMedia({ colorScheme: scheme })
+    await page.goto(new URL('/__show_element__/?path=src/' + file, server.url).href)
+    await alert.waitFor()
+  }
+
+  await open('AsyncPage.tsx')
+  assert.equal(await alert.getByRole('heading').textContent(), 'This is an async Server Component')
+  assert.match(await alert.textContent(), /Element renders client components — preview a child client component instead\./)
+
+  await open('ServerOnly.tsx')
+  assert.equal(await alert.getByRole('heading').textContent(), 'This component imports server-only code')
+  assert.match(await alert.textContent(), /Server only/i)
+  assert.match(await alert.textContent(), /Preview a client component that receives the data as props\./)
+
+  await open('Throws.tsx', 'dark')
+  assert.equal(await alert.getByRole('heading').textContent(), 'The default export threw an error')
+  assert.match(await alert.textContent(), /Kaboom: the widget exploded/)
+  const stack = alert.locator('details')
+  assert.equal(await stack.evaluate((el) => el.open), false)
+  await stack.locator('summary').click()
+  assert.match(await stack.locator('pre').textContent(), /at Throws/)
+  // Neutral dark card in the dark theme, neutral light card in the light theme.
+  assert.equal(await alert.locator('.pe-card').evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(26, 26, 26)')
+
+  await open('NeedsProps.tsx')
+  assert.equal(await alert.locator('.pe-card').evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)')
+  assert.equal(await alert.getByRole('heading').textContent(), 'The default export may need props')
+  assert.match(await alert.textContent(), /Props tab of the Element menu/)
+
+  await open('NeedsContext.tsx')
+  assert.equal(await alert.getByRole('heading').textContent(), 'The default export needs a context provider')
+  assert.match(await alert.textContent(), /element\.config\.tsx/)
+  assert.match(await alert.textContent(), /<ThemeProvider>\{children\}<\/ThemeProvider>/)
+
+  // A syntax error is a module-load failure; fixing the file brings the component back.
+  await open('Broken.tsx')
+  assert.equal(await alert.getByRole('heading').textContent(), "Couldn't load Broken.tsx")
+  await alert.getByText(/Unterminated JSX contents/).first().waitFor()
+  await writeFile(join(project, 'src/Broken.tsx'), 'export default function Broken() { return <p>Fixed now</p> }\n')
+  await frame.getByText('Fixed now').waitFor({ timeout: 15000 })
+  await page.close()
+})

@@ -1,0 +1,10 @@
+/* The shell's styles, in cascade order. */
+@import './tokens.css';
+@import './base.css';
+@import './stage.css';
+@import './compare.css';
+@import './panel.css';
+@import './kit.css';
+@import './hover.css';
+@import './reduced-motion.css';
+@import './notice.css';

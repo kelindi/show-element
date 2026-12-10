@@ -1,0 +1,189 @@
+/* ───── element compare: overview → Try → reply ───── */
+#compare {
+  --bar: 56px;
+  --reply: 68px;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+#compare:not([data-try]) .cmp-trybar { display: none }
+#compare[data-try] .cmp-head { display: none }
+
+/* The canvas: artboards to scan in the overview; in Try, one variant in the slot. */
+.cmp-canvas {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #111111;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.cmp-canvas[data-panning] { cursor: grabbing }
+.cmp-canvas[data-try] { background: #0c0c0c; cursor: default }
+.cmp-world { position: absolute; left: 0; top: 0; transform-origin: 0 0 }
+.cmp-slot {
+  position: absolute;
+  top: calc(var(--bar) + 4px);
+  left: 16px;
+  right: 16px;
+  bottom: var(--reply);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.cmp-board {
+  position: absolute;
+  top: 0;
+  border-radius: calc(10px * var(--inv));
+  box-shadow: 0 0 0 calc(1px * var(--inv)) #ffffff1f, 0 calc(24px * var(--inv)) calc(60px * var(--inv)) #00000080;
+  transition: box-shadow 160ms ease, opacity 200ms ease;
+}
+.cmp-board iframe { position: absolute; inset: 0; border-radius: inherit; pointer-events: none }
+.cmp-board[data-live] iframe { pointer-events: auto }
+.cmp-board[data-picked] { box-shadow: 0 0 0 calc(2px * var(--inv)) var(--accent), 0 calc(24px * var(--inv)) calc(60px * var(--inv)) #00000080 }
+.cmp-canvas[data-try] .cmp-board[data-picked] { box-shadow: 0 0 0 2px var(--accent) }
+.cmp-canvas[data-try] .cmp-board { box-shadow: 0 0 0 1px #ffffff1f }
+.cmp-cover { position: absolute; inset: 0; cursor: zoom-in }
+.cmp-canvas[data-panning] .cmp-cover { cursor: grabbing }
+.cmp-board[data-live] :is(.cmp-cover, .cmp-label) { display: none }
+.cmp-overlay { border-radius: inherit }
+html:not([data-grid]) .cmp-overlay { display: none }
+
+/* Overview labels keep their screen size at any zoom. */
+.cmp-label {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  width: calc(100% * var(--k));
+  padding-bottom: 12px;
+  transform: scale(var(--inv));
+  transform-origin: 0 100%;
+  pointer-events: none;
+}
+.cmp-label-row { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.cmp-name { font-weight: 600; font-size: 15px; white-space: nowrap }
+.cmp-badge { padding: 2px 8px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font-size: 11.5px; font-weight: 600; white-space: nowrap }
+.cmp-badge[data-error] { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--danger); font-weight: 500 }
+.cmp-caption {
+  display: -webkit-box;
+  margin: 6px 0 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+/* Overview header: what's being asked. */
+.cmp-head { position: absolute; top: 28px; left: 32px; right: 32px; z-index: 3; display: flex; align-items: flex-start; gap: 20px; pointer-events: none }
+.cmp-question { margin: 0; max-width: 40ch; font: 600 22px/1.25 var(--sans); letter-spacing: -0.015em; text-wrap: balance }
+/* Segmented groups (the states, Try's tabs, the widths and the reply's options) and the plain buttons in them. */
+.cmp-states, .cmp-tabs, .cmp-device, .cmp-go-options { display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--track); box-shadow: inset 0 0 0 1px #ffffff10 }
+.cmp-states button, .cmp-back, .cmp-tab, .cmp-device button, .cmp-theme, .cmp-go-option { border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer }
+:is(.cmp-states, .cmp-device) button[aria-checked=true], .cmp-tab[aria-selected=true] { background: var(--thumb); color: var(--text); box-shadow: inset 0 1px 0 #ffffff1a, 0 1px 2px #00000059 }
+
+/* The state every variant shows (--states over several exports): in the header, and in Try's bar. */
+.cmp-states { pointer-events: auto }
+.cmp-states:empty { display: none }
+.cmp-head .cmp-states { margin-top: -2px; flex-shrink: 0 }
+.cmp-states button { height: 28px; padding: 0 10px; font-weight: 500; white-space: nowrap }
+
+/* Try: the bar above the variant. */
+.cmp-trybar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  height: var(--bar);
+  padding: 0 16px;
+}
+.cmp-back { justify-self: start; height: 30px; padding: 0 10px; border-radius: 8px; font-weight: 500 }
+.cmp-tab { position: relative; min-width: 44px; height: 28px; padding: 0 12px; font-weight: 600 }
+.cmp-tab[data-picked]::after { content: ""; position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent) }
+.cmp-view { justify-self: end; display: flex; align-items: center; gap: 6px }
+.cmp-device button, .cmp-theme { display: grid; place-items: center; width: 30px; height: 28px; padding: 0 }
+.cmp-theme { width: 32px; height: 32px; border-radius: 9px }
+.cmp-view svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round }
+
+/* The reply: which one to go with, anything to say, Send. Floats in the overview; under the variant in Try. */
+.cmp-reply {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(760px, calc(100% - 32px));
+  padding: 6px;
+  border-radius: 14px;
+  background: #1a1a1af2;
+  box-shadow: 0 0 0 1px var(--line), 0 12px 32px #00000080;
+  backdrop-filter: blur(12px);
+  transform: translateX(-50%);
+}
+#compare[data-try] .cmp-reply {
+  left: 16px;
+  right: 16px;
+  bottom: 12px;
+  width: auto;
+  transform: none;
+}
+.cmp-go { display: flex; align-items: center; gap: 8px; padding-left: 10px; flex-shrink: 0 }
+.cmp-go-label { color: var(--muted); white-space: nowrap }
+.cmp-go-option { min-width: 36px; height: 30px; padding: 0 10px; font-weight: 600 }
+.cmp-go-option[aria-checked=true] { background: var(--accent); color: var(--accent-ink) }
+.cmp-go-option:disabled { cursor: default }
+.cmp-comment {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--control-line);
+  border-radius: 9px;
+  background: var(--track);
+  outline: none;
+}
+.cmp-comment::placeholder { color: var(--placeholder) }
+.cmp-comment:focus-visible { border-color: #ffffff4d }
+.cmp-submit {
+  height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cmp-submit:disabled { opacity: 0.3; cursor: default }
+.cmp-sent { margin: 0; padding: 0 10px; line-height: 36px }
+.cmp-sent:empty { display: none }
+.cmp-sent::before { content: "✓"; margin-right: 8px; color: #6ee7a0 }
+.cmp-reply[data-sent] :is(.cmp-go, .cmp-comment, .cmp-submit) { display: none }
+
+.cmp-back, .cmp-tab, .cmp-states button, .cmp-device button, .cmp-theme, .cmp-go-option, .cmp-submit {
+  transition: transform 160ms var(--ease-out);
+}
+:is(.cmp-back, .cmp-tab, .cmp-states button, .cmp-device button, .cmp-theme, .cmp-go-option, .cmp-submit):active:not(:disabled) { transform: scale(0.97) }
+
+@media (hover: hover) and (pointer: fine) {
+  :is(.cmp-states, .cmp-device) button[aria-checked=false]:hover, .cmp-theme:hover { color: var(--text) }
+  .cmp-board:not([data-live]):hover { box-shadow: 0 0 0 calc(2px * var(--inv)) #ffffff59, 0 calc(24px * var(--inv)) calc(60px * var(--inv)) #00000080 }
+  .cmp-back:hover, .cmp-tab[aria-selected=false]:hover { color: var(--text) }
+  .cmp-go-option[aria-checked=false]:not(:disabled):hover { color: var(--text) }
+}
+@media (max-width: 760px) {
+  .cmp-trybar { grid-template-columns: auto 1fr }
+  .cmp-view { display: none }
+}

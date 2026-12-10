@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" id="mark" class="pm-mark" aria-hidden="true" focusable="false" viewBox="0 0 256 256">
+  <defs><clipPath id="show-element-eye-opening"><path data-part="opening" d="M16 128 Q128 30.56 240 128 Q128 244 16 128 Z"/></clipPath></defs>
+  <circle class="pm-mark-ring" cx="128" cy="128" r="116"/>
+  <path data-part="almond" class="pm-mark-almond" d="M16 128 Q128 30.56 240 128 Q128 244 16 128 Z"/>
+  <g clip-path="url(#show-element-eye-opening)">
+    <ellipse data-part="iris" class="pm-mark-iris" cx="128" cy="132.64" rx="49.88" ry="49.88"/>
+    <ellipse data-part="pupil" class="pm-mark-pupil" cx="128" cy="132.64" rx="17.96" ry="17.96"/>
+  </g>
+</svg>

@@ -1,0 +1,6 @@
+/* ───── Page base ───── */
+* { box-sizing: border-box }
+html, body { margin: 0; height: 100%; overflow: hidden }
+body { display: flex; flex-direction: column; background: #111111; color: var(--text); font: 13px/1.4 var(--sans) }
+[hidden] { display: none !important }
+button, input, select, textarea { font: inherit; color: inherit }

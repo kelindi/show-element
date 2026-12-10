@@ -1,0 +1,11 @@
+{
+  "name": "show-element-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite"
+  },
+  "devDependencies": {
+    "vite": "*"
+  }
+}

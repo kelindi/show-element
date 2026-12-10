@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+
+  test:
+    runs-on: ${{ matrix.os }}
+    # Ubuntu is pinned to 24.04: Playwright 1.60 has no Chromium build for newer images.
+    # Windows is not a verified platform yet, so its failures are reported without failing the run.
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, node: 22, experimental: false }
+          - { os: ubuntu-24.04, node: 24, experimental: false }
+          - { os: macos-latest, node: 24, experimental: false }
+          - { os: windows-latest, node: 24, experimental: true }
+    defaults:
+      run:
+        # The steps below use bash syntax ($GITHUB_OUTPUT, $RUNNER_TEMP); Git Bash provides it on Windows.
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Playwright's default browser folder differs per OS, so pin one path for the cache.
+      - name: Set Playwright browsers path
+        run: echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/ms-playwright" >> "$GITHUB_ENV"
+      - name: Read Playwright version
+        id: playwright
+        run: echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - name: Install Playwright Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install chromium
+      # System libraries are not in the cache, so install them even when the browser is cached.
+      - name: Install Playwright system dependencies
+        if: runner.os == 'Linux'
+        run: pnpm exec playwright install-deps chromium
+      - run: pnpm test
+      # Installs the npm-packed tarball into a fresh project and runs its `show-element` bin; needs the network.
+      - name: Packed package smoke test
+        env:
+          ELEMENT_PACK_TEST: 1
+        run: node --test test/pack.test.mjs

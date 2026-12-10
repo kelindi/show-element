@@ -1,0 +1,6 @@
+node_modules/
+.pnpm-store/
+element-preview-*/
+dist/
+*.tgz
+.DS_Store

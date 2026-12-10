@@ -1,0 +1,104 @@
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Element preview</title><style>/*shell-style*/</style></head>
+<body>
+<main id="viewport-shell">
+  <div id="viewport-frame">
+    <iframe title="Component preview"></iframe>
+    <div id="grid-overlay" aria-hidden="true" hidden></div>
+    <div id="viewport-handle" role="separator" aria-orientation="vertical" aria-label="Resize preview width" title="Drag to resize preview width" hidden></div>
+    <div id="viewport-badge" aria-live="polite" hidden></div>
+  </div>
+</main>
+
+<main id="compare" hidden>
+  <div class="cmp-canvas"><div class="cmp-world"></div></div>
+  <div class="cmp-slot" aria-hidden="true"></div>
+
+  <header class="cmp-head">
+    <h1 class="cmp-question"></h1>
+    <div class="cmp-states" role="radiogroup" aria-label="State"></div>
+  </header>
+
+  <nav class="cmp-trybar" aria-label="Variant">
+    <button type="button" class="cmp-back" title="All options (Esc)">← All options</button>
+    <div class="cmp-tabs" role="tablist" aria-label="Variants"></div>
+    <div class="cmp-view">
+      <div class="cmp-states" role="radiogroup" aria-label="State"></div>
+      <div class="cmp-device" role="radiogroup" aria-label="Width">
+        <button type="button" role="radio" data-device="desktop" aria-checked="true" aria-label="Desktop" title="Desktop"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="8.5" rx="1.5"/><path d="M5.5 13.75h5"/></svg></button>
+        <button type="button" role="radio" data-device="tablet" aria-checked="false" aria-label="Tablet" title="Tablet"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.25" y="1.75" width="9.5" height="12.5" rx="1.5"/><path d="M7.25 11.75h1.5"/></svg></button>
+        <button type="button" role="radio" data-device="phone" aria-checked="false" aria-label="Phone" title="Phone"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.75" y="1.75" width="6.5" height="12.5" rx="1.5"/><path d="M7.25 11.75h1.5"/></svg></button>
+      </div>
+      <button type="button" class="cmp-theme" aria-label="Theme: Auto" title="Theme"></button>
+    </div>
+  </nav>
+
+
+  <form class="cmp-reply">
+    <div class="cmp-go" role="radiogroup" aria-label="Go with">
+      <span class="cmp-go-label">Go with</span>
+      <div class="cmp-go-options"></div>
+    </div>
+    <input class="cmp-comment" type="text" aria-label="Note for the agent" autocomplete="off">
+    <button type="submit" class="cmp-submit" title="Send to the agent (Enter)">Send</button>
+    <p class="cmp-sent" role="status"></p>
+  </form>
+</main>
+
+<div id="menu" class="pm">
+  <button type="button" id="trigger" class="pm-trigger" aria-label="Element controls" popovertarget="pm-panel" title="Element · Drag or use arrow keys to move">
+    <!-- The element.show seal eye at rest (ui/shell/mark.svg); ui/shell/mark.ts moves it. -->
+    <!--shell-mark-->
+  </button>
+  <div class="pm-hint" aria-hidden="true">Element</div>
+
+  <section id="pm-panel" class="pm-panel pm-surface" popover="manual" aria-label="Element controls">
+    <header class="pm-head">
+      <div class="pm-ident"><span class="pm-file"></span></div>
+      <div class="pm-quick">
+        <a class="pm-icon-btn pm-all" aria-label="All components" title="All components" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h7M5.5 8h8M5.5 12.5h8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        </a>
+        <button type="button" class="pm-icon-btn pm-copy-cli" aria-label="Copy CLI command" title="Copy CLI command">
+          <svg class="pm-ico-copy" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 5.5V3.9a1.4 1.4 0 0 0-1.4-1.4H3.9a1.4 1.4 0 0 0-1.4 1.4v5.2a1.4 1.4 0 0 0 1.4 1.4h1.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          <svg class="pm-ico-check" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.4 6.4 11.6 12.8 4.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button type="button" class="pm-icon-btn pm-q-remount" aria-label="Remount" title="Remount component (R)">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8a5 5 0 1 0 1.6-3.7M3 2.5v2.8h2.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="pm-tabs" role="tablist" aria-label="Menu section">
+      <button type="button" role="tab" data-tab="stage" aria-controls="pm-tab-stage" aria-selected="true">Stage</button>
+      <button type="button" role="tab" data-tab="props" aria-controls="pm-tab-props" aria-selected="false">Props</button>
+    </div>
+
+    <!-- The only part that scrolls. Its rows are built in ui/shell/stage and ui/shell/props from ui/shell/kit.ts. -->
+    <div class="pm-scroll">
+      <div id="pm-tab-stage" class="pm-groups" role="tabpanel"></div>
+      <div id="pm-tab-props" role="tabpanel" hidden></div>
+    </div>
+
+    <!-- Always present and one row high, so nothing appears under the pointer. -->
+    <footer class="pm-foot">
+      <div id="pm-foot-stage" class="pm-acts"></div>
+      <div id="pm-foot-props" hidden></div>
+    </footer>
+  </section>
+
+  <!-- Open over the panel instead of pushing its rows. -->
+  <div id="pm-menu" class="pm-float pm-surface pm-menu" popover="manual" role="menu"></div>
+  <div id="pm-picker" class="pm-float pm-surface pm-picker" popover="manual" role="dialog" aria-label="Custom background">
+    <div class="pm-field"><i class="pm-field-thumb" role="slider" tabindex="0" aria-label="Hue and lightness" aria-valuemin="0" aria-valuemax="359"></i></div>
+    <div class="pm-readout">
+      <input class="pm-range pm-vivid" type="range" min="0" max="100" aria-label="Vividness" title="Muted to vivid">
+      <input class="pm-txt pm-hex" id="background" type="text" aria-label="Custom background color" spellcheck="false" autocomplete="off" maxlength="7">
+    </div>
+  </div>
+</div>
+
+<div id="notice" role="status" hidden></div>
+<script type="application/json" id="show-element-shell-input">/*shell-config*/</script><script>/*shell-script*/</script>
+</body></html>

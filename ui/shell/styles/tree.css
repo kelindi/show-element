@@ -1,0 +1,35 @@
+/* The component tree page (ui/shell/tree.html): the panel's surface and controls, as a page that scrolls. */
+@import './tokens.css';
+@import './base.css';
+@import './panel.css';
+@import './kit.css';
+@import './hover.css';
+@import './reduced-motion.css';
+
+html { height: auto; overflow: visible; scrollbar-gutter: stable }
+body { display: block; height: auto; overflow: visible; padding: 0 24px 48px; background: var(--body) }
+
+/* The head stays put while the rows scroll and the filter narrows them. */
+.tree-head { position: sticky; top: 0; z-index: 1; padding: 24px 0 12px; background: var(--body) }
+.tree-head h1 { display: flex; align-items: center; gap: 10px; height: 30px; margin: 0 0 16px; font-size: 17px; font-weight: 600; letter-spacing: -0.01em }
+.tree-head .pm-mark { flex: none; width: 26px; height: 26px; --mark-ink: var(--text) }
+.tree-head .pm-filter { max-width: 480px; margin: 0 }
+.tree-head .pm-txt { color: var(--text) }
+
+/* Rows: folders are dim, files are links, and a file's exports sit beneath it. Indentation is the only structure.
+   The rows' fill reaches 8px past the text on the left and ends with the filter on the right. */
+.tree { max-width: 488px; margin-left: -8px }
+.tree ul { margin: 0; padding: 0; list-style: none }
+.tree ul ul { padding-left: 16px }
+.tree :is(a, span) { display: block; height: 30px; padding: 5px 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.tree p { padding: 5px 8px }
+.tree span { color: var(--dim) }
+.tree a { border-radius: 8px; color: inherit; font-weight: 500; text-decoration: none; scroll-margin: 120px 0 24px }
+.tree a + ul a { font-weight: 400 }
+.pm .tree a:is(:focus-visible, [data-first]) { outline: 0; background: var(--soft) }
+@media (hover: hover) and (pointer: fine) {
+  .tree a:hover { background: var(--soft) }
+}
+@media (max-width: 480px) {
+  body { padding: 0 16px 32px }
+}

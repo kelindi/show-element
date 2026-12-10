@@ -1,0 +1,11 @@
+/* ───── Status notice ───── */
+#notice {
+  position: fixed;
+  bottom: 10px;
+  left: 10px;
+  z-index: 82;
+  background: #fff7e5;
+  color: #573f17;
+  padding: 6px 10px;
+  border-radius: 6px;
+}

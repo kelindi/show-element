@@ -1,0 +1,99 @@
+/* ───── Preview stage & responsive viewport frame ───── */
+#viewport-shell {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  background: #111111;
+  overflow: auto;
+}
+#viewport-shell[data-constrained] {
+  padding: 24px 36px;
+  background:
+    radial-gradient(circle at 1px 1px, #ffffff12 1px, transparent 0) 0 0 / 20px 20px,
+    #111111;
+}
+#viewport-frame {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  flex: none;
+}
+/* A width preset resizes the frame in view, so you can see what changed. */
+#viewport-frame[data-tween] { transition: width 260ms var(--ease-out) }
+#viewport-shell[data-constrained] #viewport-frame {
+  width: var(--vp-width);
+  max-width: calc(100vw - 48px);
+  height: 100%;
+  border-radius: 14px;
+  box-shadow: 0 0 0 1px var(--line), 0 20px 48px #00000066;
+  overflow: visible;
+}
+#viewport-shell[data-constrained] iframe,
+#viewport-shell[data-constrained] #grid-overlay {
+  border-radius: 14px;
+}
+/* What a browser paints behind a page with no background of its own, in the preview's theme. */
+iframe { display: block; width: 100%; height: 100%; border: 0; background: Canvas }
+body[data-resizing] iframe { pointer-events: none }
+
+#viewport-handle {
+  position: absolute;
+  top: 0;
+  right: -14px;
+  bottom: 0;
+  width: 16px;
+  display: grid;
+  place-items: center;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#viewport-handle::after {
+  content: "";
+  width: 4px;
+  height: 44px;
+  border-radius: 99px;
+  background: #ffffff38;
+  transition: background-color 140ms ease, transform 160ms var(--ease-out);
+}
+body[data-resizing] #viewport-handle::after {
+  background: var(--accent);
+  transform: scaleY(1.45);
+}
+#viewport-badge {
+  position: absolute;
+  top: -18px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: var(--body);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font: 500 11px/16px var(--sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Every fourth grid line is drawn stronger, so distances can be read at a glance instead of counted. */
+#grid-overlay,
+.cmp-overlay {
+  --major: calc(var(--size) * 4);
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, #8282829e 1px, transparent 1px),
+    linear-gradient(to bottom, #8282829e 1px, transparent 1px),
+    linear-gradient(to right, #82828240 1px, transparent 1px),
+    linear-gradient(to bottom, #82828240 1px, transparent 1px);
+  background-size: var(--major) var(--major), var(--major) var(--major), var(--size) var(--size), var(--size) var(--size);
+}

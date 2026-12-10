@@ -1,0 +1,45 @@
+/* ───── Tokens ───── */
+:root {
+  /* Element's own chrome is a crisp neutral floating surface that stays out of the way of any component palette. */
+  color-scheme: dark;
+  --body: #1a1a1a;
+  --track: #111111;
+  --thumb: #2e2e2e;
+  --line: #ffffff1a;
+  --control-line: #ffffff16;
+  --text: #f0f0f0;
+  --muted: #969696;
+  --placeholder: #757575;
+  --accent: #f0f0f0;
+  --accent-ink: #111111;
+  --danger: #f27474;
+  /* The eye on the launcher: light ink on the dark surface, with the iris cut back to the surface. */
+  --mark-ink: #ececea;
+  --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+/*
+ * The panel and the layers that open over it are white, with their own neutrals. They reuse the token
+ * names, so everything inside reads the same names as the rest of the shell.
+ */
+.pm-surface {
+  color-scheme: light;
+  --body: #ffffff;
+  --text: #141414;
+  --dim: #6b6b6b;
+  --faint: #b4b4b4;
+  --soft: #f0f0f0;
+  --soft-hover: #e7e7e7;
+  --chip: #ffffff;
+  --ring: #00000017;
+  --edge: #00000026;
+  --shadow: 0 2px 6px #0000000f, 0 22px 52px #0000002e;
+  --track: #d6d6d6;
+  --off: #cfcfcf;
+  --accent: var(--text);
+  --accent-ink: #ffffff;
+  --danger: #e5484d;
+  color: var(--text);
+  font: 13px/20px var(--sans);
+}

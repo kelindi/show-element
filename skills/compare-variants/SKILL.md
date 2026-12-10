@@ -1,0 +1,84 @@
+---
+name: compare-variants
+description: Show UI options as real, rendered React components side by side and let the person pick, instead of describing options in text. Use whenever a UI decision has more than one reasonable answer (layout, hierarchy, copy, density, a component's states) in a React project, or the person asks to see options, variations, alternatives or directions.
+---
+
+# Compare variants with Element
+
+When a UI choice is open, don't list options in prose and ask. Build each option as a real component in the
+project, open them side by side with `show-element compare`, and wait for the person's pick. Element renders them with
+the project's own build, styles and components, so what they choose between is what will ship.
+
+## 1. Write the variants
+
+One scratch file per question, under `.element/scratch/` in the project (add `.element/` to `.gitignore` if it
+isn't there). Each variant is a component export; the doc comment above it is its caption.
+
+```tsx
+// .element/scratch/checkout-cta.tsx
+import { Button } from '../../src/components/Button'
+import '../../src/index.css' // if the project's global styles aren't picked up automatically
+
+/** Full-width solid button: the loudest option, price inside the label. */
+export const A = () => <Button size="lg" className="w-full">Pay $42.00</Button>
+
+/** Quieter button with the price set apart, so the total reads first. */
+export const B = () => (
+  <div className="flex items-center justify-between gap-4">
+    <span className="text-lg font-semibold">$42.00</span>
+    <Button>Pay</Button>
+  </div>
+)
+```
+
+- 2 to 4 variants. Make them genuinely different directions, not one idea with tweaked padding.
+- Redesigning something that already exists? Put what ships today in the lineup as the baseline, with a
+  re-export: `/** What ships today. */ export { Nav as Current } from '../../src/components/Nav'`.
+- Use the project's real components, tokens and classes. Variants that ignore the design system are useless.
+- Captions say what each variant is betting on, in one sentence. They are the only text the person reads. The name is already above the caption; don't repeat it.
+- Name exports `A`, `B`, `C` unless descriptive names read better.
+- To compare one component in several states instead, pass `--export Name --states '{"Empty":{},"Long text":{"title":"…"}}'`.
+- When the variants should hold up in several states (each nav logged in and out, each card empty and full),
+  pass `--states` without `--export`: every variant renders in every state, and the person switches all of
+  them between states at once. Write the variants to take those props.
+
+## 2. Show them and wait
+
+```sh
+npx show-element compare .element/scratch/checkout-cta.tsx --question "Which checkout button?"
+```
+
+- In a Vite project, the app's dev server must be running (Element attaches to it); other projects need nothing.
+- It opens the page in the person's browser, prints `Preview <url>` (or `Element <url>`) and `API <url>` on stderr,
+  then waits. Run it in the background or with a long timeout: it only ends when the person answers.
+- If your environment has its own browser or preview pane, pass `--no-open` and open the URL there instead.
+- Check the command's stderr before pointing the person at the page. A variant that fails to render prints
+  `element compare: B failed: <error>`, once per round. The page finds errors by rendering, so they show up a few
+  seconds after it opens. Fix the scratch file and save; the page updates in place. Don't hand the person a
+  broken option.
+- Show the person the URL. They scan the variants on a canvas, open one to use it at real size, pick one and say
+  anything they'd change. Tell them in one line what you're asking. Don't repeat the captions.
+
+## 3. Read the answer
+
+The command exits with one line of JSON on stdout:
+
+```json
+{"file":".element/scratch/checkout-cta.tsx","go":"B","comment":"but with A's headline","viewing":{"device":"phone","theme":"dark","state":null}}
+```
+
+- `go`: the variant they chose, or null if none of them is right yet.
+- `comment`: what they want changed, in their own words. They may refer to parts of any variant ("A's headline");
+  you wrote the variants, so resolve those yourself. Follow their words over your own preferences.
+- `viewing`: what was on screen when they answered: the width they tried it at (`desktop`, `tablet` or `phone`),
+  the theme (`light` or `dark`), and the state when every variant ran in each state (otherwise null). Read
+  their comment against it: "feels cramped" on `phone` is about the narrow layout.
+
+## 4. Iterate or finish
+
+- If `go` is null, rewrite the scratch file with a new round built from their answer and
+  run `show-element compare` again. For several rounds, run it once with `--keep` instead: every save of the file
+  starts a new round in the same tab, each answer is printed as a JSON line, and
+  `curl -s "<API>/choice?wait=600"` waits for the next one.
+- When there's a `go`, build that variant into the real component or page with their comment applied, delete the
+  scratch file, and continue. If the comment changes it substantially, show one more round first.

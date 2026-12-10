@@ -1,0 +1,62 @@
+{
+  "name": "show-element",
+  "version": "0.1.0",
+  "description": "Preview any React component in isolation, live, with your project's own React, styles and aliases",
+  "keywords": [
+    "react",
+    "component",
+    "preview",
+    "playground",
+    "vite",
+    "nextjs",
+    "cli"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kelindi/show-element.git"
+  },
+  "homepage": "https://element.show",
+  "bugs": {
+    "url": "https://github.com/kelindi/show-element/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "bin",
+    "server.ts",
+    "engine",
+    "ui",
+    "skills"
+  ],
+  "scripts": {
+    "dev": "node bin/show-element.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@vitejs/plugin-react": "^4.5.0",
+    "esbuild": "^0.25.12",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "tsx": "^4.20.0",
+    "typescript": "~5.9.3",
+    "vite": "^6.4.0",
+    "vite-tsconfig-paths": "^5.1.4"
+  },
+  "devDependencies": {
+    "@tanstack/react-router": "1.170.46",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "playwright": "1.60.0"
+  },
+  "bin": {
+    "show-element": "./bin/show-element.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

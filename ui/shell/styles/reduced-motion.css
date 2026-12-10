@@ -1,0 +1,12 @@
+/* ───── Reduced motion: keep fades, drop movement ───── */
+@media (prefers-reduced-motion: reduce) {
+  .pm *,
+  .pm *::before,
+  .pm *::after { transition-property: opacity, color, background-color, box-shadow, display, overlay !important }
+  .pm-panel,
+  .pm-float,
+  .pm-hint,
+  .pm-hint[data-side='right'] { transform: none }
+  #viewport-frame[data-tween],
+  #viewport-handle::after { transition: none }
+}
