@@ -184,29 +184,32 @@ const measure = `async (ids, timeout) => {
     const width = Math.min(box.right, box.x + right * k + pad) - x, height = Math.min(box.bottom, box.y + bottom * k + pad) - y
     return width > 0 && height > 0 ? { x, y, width, height } : whole
   }
-  return Object.fromEntries(ids.map((id) => [id, clip(id)]))
+  // Every frame on the canvas is scaled by the same zoom.
+  const first = frameOf(ids[0])
+  const zoom = first ? first.getBoundingClientRect().width / first.contentWindow.innerWidth : 1
+  return { zoom, clips: Object.fromEntries(ids.map((id) => [id, clip(id)])) }
 }`
 
-/** A PNG of each option on the compare page at `previewUrl`, base64 encoded, by variant id. */
-export async function captureOptions(previewUrl: string, ids: string[]): Promise<Record<string, string>> {
+/** A PNG of each option on the compare page at `previewUrl` in the given theme, base64 encoded, by variant id. */
+export async function captureOptions(previewUrl: string, ids: string[], theme: 'light' | 'dark'): Promise<Record<string, string>> {
   clearTimeout(idle)
   capturing++
   try {
-    return await capture(await browser(), previewUrl, ids)
+    return await capture(await browser(), previewUrl, ids, theme)
   } finally {
     capturing--
     closeWhenIdle()
   }
 }
 
-async function capture(cdp: Browser, previewUrl: string, ids: string[]): Promise<Record<string, string>> {
+async function capture(cdp: Browser, previewUrl: string, ids: string[], theme: 'light' | 'dark'): Promise<Record<string, string>> {
   const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' })
   try {
     const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true })
     const send = (method: string, params?: object) => cdp.send(method, params, sessionId)
     await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: pictureScale, mobile: false })
-    // Light, like the white the pictures sit on in the view.
-    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
+    // In the chat's theme; the compare page and its options follow the system's by default.
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] })
     await send('Page.enable')
     const loaded = cdp.waitFor('Page.loadEventFired', sessionId, renderTimeout)
     const { errorText } = await send('Page.navigate', { url: previewUrl })
@@ -218,7 +221,12 @@ async function capture(cdp: Browser, previewUrl: string, ids: string[]): Promise
       returnByValue: true,
     })
     if (evaluated.exceptionDetails) throw new Error(evaluated.exceptionDetails.exception?.description?.split('\n')[0] ?? 'Could not measure the options.')
-    const clips: Record<string, object | null> = evaluated.result.value
+    const { zoom, clips }: { zoom: number; clips: Record<string, object | null> } = evaluated.result.value
+    // The canvas shrinks the options to fit them side by side; render the pictures denser by as much, so each
+    // comes out at its real size (times pictureScale) rather than as a small copy of the overview.
+    if (zoom > 0 && zoom < 1) {
+      await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: Math.min(pictureScale / zoom, 8), mobile: false })
+    }
     const pictures: Record<string, string> = {}
     // One at a time: a page renders its screenshots in turn anyway.
     for (const id of ids) {

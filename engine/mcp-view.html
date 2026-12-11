@@ -5,25 +5,29 @@
 <!-- The options view show-element mcp gives chat apps that support MCP Apps: a picture of each option on the
      compare page, a pick, a note, and a link to the live page. The pick goes to the session and to the chat. -->
 <style>
+  /* The chat app's theme (data-theme, from its host context) wins over the system's. */
   :root { --ink: #141414; --muted: #6b6b6b; --line: #e6e6e6; --well: #f4f4f4; --on: #141414; --on-ink: #fff; }
-  @media (prefers-color-scheme: dark) { :root { --ink: #f0f0f0; --muted: #969696; --line: #ffffff1f; --well: #ffffff12; --on: #f0f0f0; --on-ink: #141414; } }
+  :root[data-theme="dark"] { --ink: #f0f0f0; --muted: #969696; --line: #ffffff1f; --well: #ffffff12; --on: #f0f0f0; --on-ink: #141414; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme]) { --ink: #f0f0f0; --muted: #969696; --line: #ffffff1f; --well: #ffffff12; --on: #f0f0f0; --on-ink: #141414; } }
   * { box-sizing: border-box; }
   html, body { margin: 0; background: transparent; color: var(--ink); font: 300 14px/1.45 system-ui, -apple-system, sans-serif; }
   .wrap { padding: 2px; }
   .q { font-size: 15px; margin: 0 0 12px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
-  .card { all: unset; cursor: pointer; display: grid; grid-template-rows: auto auto; border-radius: 14px; overflow: hidden;
+  /* Up to three across; four go two by two, so each picture stays big enough to read. */
+  .grid { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); gap: 10px; }
+  @media (max-width: 520px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .card { all: unset; cursor: pointer; display: flex; flex-direction: column; min-width: 0; border-radius: 14px; overflow: hidden;
     box-shadow: 0 0 0 1px var(--line); transition: box-shadow 160ms ease, transform 160ms ease-out; }
   @media (hover: hover) and (pointer: fine) { .card:not(:disabled):hover { box-shadow: 0 0 0 1px var(--muted); } }
   .card:not(:disabled):active { transform: scale(0.98); }
   .card:focus-visible, .card[aria-pressed="true"], .card[aria-pressed="true"]:hover { box-shadow: 0 0 0 2px var(--on); }
   .card:disabled { cursor: default; }
-  .shot { background: #fff; height: 150px; display: grid; place-items: center; padding: 8px; }
-  .shot img { display: block; max-width: 100%; max-height: 100%; opacity: 0; transition: opacity 200ms ease-out; }
+  /* The picture keeps its own page background, framed on a quiet well, and never grows past it. */
+  .shot { height: 160px; display: flex; align-items: center; justify-content: center; padding: 12px; background: var(--well); }
+  .shot img { display: block; min-width: 0; max-width: 100%; max-height: 100%; border-radius: 6px; opacity: 0; transition: opacity 200ms ease-out; }
   .shot img.loaded { opacity: 1; }
-  .meta { display: flex; gap: 8px; padding: 10px 12px 12px; font-size: 13px; }
-  .id { flex: none; }
-  .cap { color: var(--muted); }
+  .meta { display: grid; gap: 2px; padding: 10px 12px 12px; font-size: 13px; }
+  .cap { color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
   .reply { display: flex; gap: 8px; margin-top: 12px; }
   .reply input { flex: 1; min-width: 0; height: 38px; border: 0; border-radius: 10px; padding: 0 12px; background: var(--well); color: inherit; font: inherit; outline: none; }
   .reply input:focus-visible { box-shadow: 0 0 0 1px var(--muted); }
@@ -68,6 +72,8 @@
   function render(options) {
     data = options
     $('q').textContent = options.question || 'Pick one'
+    const count = options.variants.length
+    $('grid').style.setProperty('--cols', String(count === 4 ? 2 : Math.min(count, 3)))
     $('grid').replaceChildren(...options.variants.map((variant) => {
       const card = document.createElement('button')
       card.className = 'card'
@@ -83,7 +89,10 @@
       id.textContent = variant.id
       const caption = document.createElement('span')
       caption.className = 'cap'
-      caption.textContent = variant.caption || ''
+      // The name is already above the caption; a caption that starts with it again ("B: …") drops it.
+      const text = (variant.caption || '').replace(new RegExp('^' + variant.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*[:—–-]\\s*', 'i'), '')
+      caption.textContent = text.charAt(0).toUpperCase() + text.slice(1)
+      caption.title = variant.caption || ''
       meta.append(id, caption)
       card.append(shot, meta)
       card.onclick = () => choose(picked === variant.id ? null : variant.id)
@@ -98,7 +107,8 @@
 
   async function showPictures() {
     try {
-      const { pictures, scale } = await call('compare_pictures', { api: data.api })
+      const theme = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+      const { pictures, scale } = await call('compare_pictures', { api: data.api, theme })
       for (const card of $('grid').children) {
         const src = pictures[card.dataset.id]
         if (!src) continue
@@ -179,6 +189,14 @@
   $('live').onclick = openLive
   $('live').onkeydown = (event) => { if (event.key === 'Enter') openLive() }
 
+  /** Follows the chat app's light or dark theme, so the view's backdrop matches the chat around it. */
+  function applyTheme(context) {
+    const theme = context && context.theme
+    if (theme !== 'light' && theme !== 'dark') return
+    document.documentElement.dataset.theme = theme
+    document.documentElement.style.colorScheme = theme
+  }
+
   window.addEventListener('message', (event) => {
     const message = event.data
     if (!message || message.jsonrpc !== '2.0') return
@@ -187,7 +205,9 @@
       pending.delete(message.id)
       return message.error ? reject(new Error(message.error.message)) : resolve(message.result)
     }
-    if (message.method === 'ui/notifications/tool-result') {
+    if (message.method === 'ui/notifications/host-context-changed') {
+      applyTheme(message.params)
+    } else if (message.method === 'ui/notifications/tool-result') {
       const options = message.params && message.params.structuredContent
       if (options && options.variants && !data) render(options)
     } else if (message.id != null && message.method) {
@@ -196,7 +216,11 @@
     }
   })
   request('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'show-element', version: '__VERSION__' }, appCapabilities: {} })
-    .then(() => { send({ method: 'ui/notifications/initialized', params: {} }); size() })
+    .then((result) => {
+      applyTheme(result && result.hostContext)
+      send({ method: 'ui/notifications/initialized', params: {} })
+      size()
+    })
     .catch(() => { $('q').textContent = 'This chat app could not open the options.' })
   new ResizeObserver(size).observe(document.body)
 </script>

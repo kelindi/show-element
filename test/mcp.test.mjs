@@ -90,11 +90,13 @@ test('show-element mcp shows a comparison as pictures and records the pick', { t
     variants: [{ id: 'Solid', caption: 'Solid and full width: the loudest option.' }, { id: 'Outline', caption: 'Outlined, quieter.' }],
   })
 
-  // Each picture is cropped to its option, at twice the size it shows.
+  // Each picture is cropped to its option plus a 32px margin, at twice its real size, however far the compare
+  // page zooms out to fit the options side by side.
   const { pictures, scale } = (await mcp.call('compare_pictures', { api: run.api })).structuredContent
   assert.equal(scale, 2)
   assert.deepEqual(Object.keys(pictures), ['Solid', 'Outline'])
   const [solidWidth, solidHeight] = pngSize(pictures.Solid)
+  assert.ok(Math.abs(solidWidth - (280 + 2 * 32) * 2) <= 4, String(solidWidth))
   const [outlineWidth] = pngSize(pictures.Outline)
   assert.ok(solidWidth > outlineWidth, `${solidWidth} vs ${outlineWidth}`)
   assert.ok(solidHeight < 600, String(solidHeight))
@@ -131,7 +133,7 @@ test('show-element mcp only talks to local Element sessions', { timeout: 30000 }
  * Opens the options view in a page that plays the chat app: it relays the view's tool calls to the real MCP
  * server and records the messages the view sends to the chat.
  */
-async function openView(t, mcp, toolResult) {
+async function openView(t, mcp, toolResult, hostContext = {}) {
   const page = await newPage(t)
   const [content] = (await mcp.request('resources/read', { uri: 'ui://show-element/compare.html' })).result.contents
   const messages = []
@@ -141,7 +143,7 @@ async function openView(t, mcp, toolResult) {
     const view = document.getElementById('view')
     const reply = (id, result) => view.contentWindow.postMessage({ jsonrpc: '2.0', id, result }, '*')
     addEventListener('message', async ({ data: m }) => {
-      if (m.method === 'ui/initialize') return reply(m.id, { protocolVersion: '2026-01-26', hostCapabilities: {}, hostContext: {} })
+      if (m.method === 'ui/initialize') return reply(m.id, { protocolVersion: '2026-01-26', hostCapabilities: {}, hostContext: ${JSON.stringify(hostContext)} })
       if (m.method === 'ui/notifications/initialized') return view.contentWindow.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: ${JSON.stringify(toolResult)} }, '*')
       if (m.method === 'tools/call') return reply(m.id, await callTool(m.params.name, m.params.arguments))
       if (m.method === 'ui/message') { chatMessage(m.params.content[0].text); return reply(m.id, {}) }
@@ -191,4 +193,13 @@ test('the options view shows an answer given on the live page without sending it
   const reopened = await openView(t, mcp, shown)
   await reopened.view.getByText('Answered: Go with Solid').waitFor()
   assert.deepEqual(reopened.messages, [])
+})
+
+test('the options view follows the chat app\'s theme', { timeout: 90000 }, async (t) => {
+  const [run, mcp] = await Promise.all([startComparison(t, ['--keep']), startMcp(t)])
+  const shown = await mcp.call('show_compare', { api: run.api })
+  const { view } = await openView(t, mcp, shown, { theme: 'dark' })
+  await view.getByText('Which button?').waitFor()
+  const theme = () => view.locator('html').evaluate((html) => [html.dataset.theme, html.style.colorScheme, getComputedStyle(document.body).color])
+  assert.deepEqual(await theme(), ['dark', 'dark', 'rgb(240, 240, 240)'])
 })

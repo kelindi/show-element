@@ -75,8 +75,9 @@ export async function main(args: string[]) {
         // The view asks for the pictures as soon as it opens; start the browser while it loads.
         warmBrowser()
         return {
-          content: [{ type: 'text', text: 'Showing ' + (session.question ? '"' + session.question + '" with ' : '') + 'options ' + session.variants.map(({ id }) => id).join(', ')
-            + ' in the chat, with a link to the live page at ' + session.previewUrl + '. Wait for the person\'s answer: it arrives as their next message, and the compare command prints it.' }],
+          content: [{ type: 'text', text: 'The person now sees ' + (session.question ? '"' + session.question + '" with ' : '') + 'options '
+            + session.variants.map(({ id }) => id).join(', ') + ' in the chat, as pictures with their captions and a link to the live page at ' + session.previewUrl + '. '
+            + 'Don\'t list the options or repeat the captions: say one line at most, then end your turn. Their answer arrives as their next message, like "Go with B: <note>".' }],
           structuredContent: {
             api,
             previewUrl: session.previewUrl,
@@ -88,13 +89,13 @@ export async function main(args: string[]) {
     },
     compare_pictures: {
       definition: {
-        description: 'Pictures of each option on the compare page, for the options view.',
-        inputSchema: apiInput,
+        description: 'Pictures of each option on the compare page in the chat\'s theme, for the options view.',
+        inputSchema: { type: 'object', properties: { api: { type: 'string' }, theme: { enum: ['light', 'dark'] } }, required: ['api'] },
         _meta: ui(['app']),
       },
-      async run({ api }) {
+      async run({ api, theme }) {
         const session = await readSession(api)
-        const pictures = await captureOptions(session.previewUrl, session.variants.map(({ id }) => id))
+        const pictures = await captureOptions(session.previewUrl, session.variants.map(({ id }) => id), theme === 'dark' ? 'dark' : 'light')
         return {
           content: [{ type: 'text', text: 'Took ' + Object.keys(pictures).length + ' pictures.' }],
           structuredContent: {
