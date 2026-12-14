@@ -129,12 +129,14 @@ test('inspectProject detects Next, element.config only, and cherry-picks safe Vi
     'mitori.config.tsx': 'export default { wrapper: ({children}) => children }',
   })
   assert.equal(findWrapperConfig(dir), null)
+  assert.equal((await inspectProject(dir)).extensions, undefined)
 
   await writeFiles(dir, {
+    'tsconfig.json': '{}',
     'element.config.tsx': 'export default { wrapper: ({children}) => children }',
     'vite.config.mjs': `
       export default {
-        resolve: { alias: { '@app': '/src' } },
+        resolve: { alias: { '@app': '/src' }, extensions: ['.js', '.ts'] },
         css: { devSourcemap: true },
         plugins: [
           { name: 'vite-plugin-svgr' },
@@ -149,6 +151,7 @@ test('inspectProject detects Next, element.config only, and cherry-picks safe Vi
   assert.equal(info.isNext, true)
   assert.equal(info.wrapperConfig, 'element.config.tsx')
   assert.deepEqual(info.alias, { '@app': '/src' })
+  assert.deepEqual(info.extensions, ['.js', '.ts'])
   assert.deepEqual(info.css, { devSourcemap: true })
   assert.deepEqual(info.extraPlugins.map((p) => p.name), ['vite-plugin-svgr', '@tailwindcss/vite:generate'])
 })

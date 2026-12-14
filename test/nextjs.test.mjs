@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdir, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { tsImport } from 'tsx/esm/api'
@@ -141,6 +142,54 @@ test('nextDefines inlines NEXT_PUBLIC_ env files and next.config env, not server
   assert.equal(define['process.env.NODE_ENV'], '"development"')
   assert.equal(define['process.env.DATABASE_URL'], undefined)
   assert.equal(define['process.env.NEXT_PUBLIC_C'], undefined)
+})
+
+test('nextDefines can use a TypeScript source when a package ESM build is missing', async (t) => {
+  const app = await makeTempDir(t, 'element-next-ts-config-')
+  await writeFiles(app, {
+    'package.json': '{"type":"module"}',
+    'next.config.ts': `import { limit } from './hints'
+      export default { env: { BUILD_LIMIT: limit } }`,
+    'hints.ts': "export { limit } from 'utils/concurrency'",
+    'node_modules/utils/package.json': JSON.stringify({
+      name: 'utils',
+      exports: { './*': { import: './dist/*.js', require: './src/*.ts' } },
+    }),
+    'node_modules/utils/src/concurrency.ts': 'export const limit: number = 7',
+  })
+  assert.equal((await nextDefines(app))['process.env.BUILD_LIMIT'], '"7"')
+})
+
+test('Next preview resolves extensionless workspace sources in components and next.config.ts', { timeout: 60000 }, async (t) => {
+  const root = await makeTempDir(t, 'element-next-workspace-')
+  const app = join(root, 'apps/web')
+  await writeFiles(root, {
+    'pnpm-workspace.yaml': 'packages: ["apps/*", "packages/*"]',
+    'packages/utils/package.json': '{"name":"@workspace/utils","type":"module"}',
+    'packages/utils/src/concurrency.ts': 'export const limit: number = 4',
+    'packages/constants/package.json': '{"name":"@workspace/constants"}',
+    'packages/constants/url.ts': 'export const CLI_DOCS_URL = "/docs"',
+    'packages/constants/url.js': "module.exports = require('./url.ts')",
+  })
+  await linkDeps(app)
+  const scope = join(app, 'node_modules/@workspace')
+  await mkdir(scope)
+  for (const name of ['utils', 'constants']) await symlink(join(root, 'packages', name), join(scope, name), 'junction')
+  await writeFiles(app, {
+    'package.json': '{"name":"web","dependencies":{"next":"*","react":"*","react-dom":"*"}}',
+    'tsconfig.json': '{}',
+    'next.config.ts': `import { limit } from './helpers/hints'
+      export default { env: { BUILD_LIMIT: limit } }`,
+    'helpers/hints.ts': "export { limit } from '@workspace/utils/src/concurrency'",
+    'Card.tsx': `import { CLI_DOCS_URL } from '@workspace/constants/url'
+      export default function Card() { return <div data-testid="docs">{CLI_DOCS_URL}|{process.env.BUILD_LIMIT}</div> }`,
+  })
+  assert.equal((await nextDefines(app))['process.env.BUILD_LIMIT'], '"4"')
+  const server = await startCli(t, app, ['Card.tsx', '--port', String(await freePort())])
+  const page = await newPage(t)
+  await page.goto(server.url)
+  const frame = page.frameLocator('iframe[title="Component preview"]')
+  assert.equal(await frame.getByTestId('docs').textContent(), '/docs|4')
 })
 
 test('loadPostcssPlugins pins Tailwind v4 scanning to the project root', async (t) => {

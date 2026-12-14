@@ -4,16 +4,27 @@ import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { createJiti } from 'jiti'
 import { tsImport } from 'tsx/esm/api'
 import { loadEnv, transformWithEsbuild, type Plugin, type ViteDevServer } from 'vite'
 import { fontModuleCode } from './next-shims'
 import { fontDeclarations } from './next-transforms'
 import { cleanId, configExtensions, findFirst, hasDep, importFrom, nextRootFiles, readPackageJson, resolveFromProject } from './project'
 
+async function importTypeScriptConfig(file: string) {
+  try {
+    return await tsImport(pathToFileURL(file).href, import.meta.url)
+  } catch (error) {
+    // Retry missing imports with jiti's resolver for extensionless TypeScript workspace subpaths.
+    const code = (error as NodeJS.ErrnoException)?.code
+    if (basename(file) !== 'next.config.ts' || (code !== 'ERR_MODULE_NOT_FOUND' && code !== 'MODULE_NOT_FOUND')) throw error
+    return createJiti(file, { tryNative: false }).import(file)
+  }
+}
+
 async function importConfig(file: string): Promise<unknown> {
-  const url = pathToFileURL(file).href
   // Node loads JavaScript configs itself, as `next dev` does; only TypeScript ones need tsx.
-  const mod = (/\.[mc]?ts$/.test(file) ? await tsImport(url, import.meta.url) : await import(url)) as { default?: unknown }
+  const mod = (/\.[mc]?ts$/.test(file) ? await importTypeScriptConfig(file) : await import(pathToFileURL(file).href)) as { default?: unknown }
   let value: unknown = mod.default ?? mod
   // CommonJS compiled from TS can double-wrap the default export.
   if (value && typeof value === 'object' && 'default' in value && Object.keys(value).length === 1) {

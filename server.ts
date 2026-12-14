@@ -373,7 +373,7 @@ export async function main(args: string[]) {
   const server = await createServer({
     root, configFile:false, appType:'custom',
     ...(packageDir ? {cacheDir: join(packageDir, 'node_modules/.vite/show-element')} : {}),
-    resolve:{alias:project.alias}, css:project.css,
+    resolve:{alias:project.alias, extensions:project.extensions}, css:project.css,
     server:{host:'127.0.0.1', ...(port === undefined ? {} : {port, strictPort:true})},
     plugins:[projectPlugin(root, startPath, project.globalCss, project.wrapperConfig, project.tanstack, values.export, props, stageFor, session?.apiUrl, compare),
       reactFallbackPlugin(reactPackages.fallback), jsxInJsPlugin(), ...(project.isNext ? [nextShimsPlugin()] : []),

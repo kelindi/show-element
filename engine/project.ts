@@ -11,6 +11,7 @@ export interface ProjectConfig {
   isNext: boolean
   tanstack: TanStackProject | null
   alias?: AliasOptions
+  extensions?: string[]
   css?: CSSOptions
   extraPlugins: PluginOption[]
   globalCss: string[]
@@ -295,6 +296,8 @@ export async function inspectProject(root: string): Promise<ProjectConfig> {
   const pkg = readPackageJson(root)
   const info: ProjectConfig = {
     isNext: hasDep(pkg, 'next'),
+    // Workspace packages can ship CommonJS .js shims alongside their TypeScript sources.
+    extensions: existsSync(join(root, 'tsconfig.json')) ? ['.mjs', '.mts', '.ts', '.tsx', '.js', '.jsx', '.json'] : undefined,
     tanstack: tanstackProject(root),
     extraPlugins: [],
     globalCss: await findGlobalCss(root),
@@ -306,6 +309,7 @@ export async function inspectProject(root: string): Promise<ProjectConfig> {
     try {
       const config = await loadViteConfig(root, configFile)
       info.alias = config.resolve?.alias
+      info.extensions = config.resolve?.extensions ?? info.extensions
       info.css = config.css
       for (const plugin of await flattenPlugins(config.plugins)) {
         if (plugin.name && safeTargetPlugins.some((pattern) => pattern.test(plugin.name!))) info.extraPlugins.push(plugin as PluginOption)
