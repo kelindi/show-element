@@ -6,13 +6,14 @@ description: Show UI options as real, rendered React components side by side and
 # Compare variants with Element
 
 When a UI choice is open, don't list options in prose and ask. Build each option as a real component in the
-project, open them side by side with `show-element compare`, and wait for the person's pick. Element renders them with
+project, open them side by side with Element, and wait for the person's pick. Element renders them with
 the project's own build, styles and components, so what they choose between is what will ship.
 
 ## 1. Write the variants
 
-One scratch file per question, under `.element/scratch/` in the project (add `.element/` to `.gitignore` if it
-isn't there). Each variant is a component export; the doc comment above it is its caption.
+Work from the app package, even in a monorepo. For a comparison of states, pass the existing component
+file directly with `--states`. For new designs, use one file per question under `.element/scratch/` and
+leave it untracked. Each variant is a component export with a doc comment for its caption.
 
 ```tsx
 // .element/scratch/checkout-cta.tsx
@@ -45,22 +46,24 @@ export const B = () => (
 ## 2. Show them and wait
 
 ```sh
-npx show-element compare .element/scratch/checkout-cta.tsx --question "Which checkout button?"
+npx --yes show-element@latest compare .element/scratch/checkout-cta.tsx --question "Which checkout button?"
 ```
 
 - In a Vite project, the app's dev server must be running (Element attaches to it); other projects need nothing.
 - It opens the page in the person's browser, prints `Preview <url>` (or `Element <url>`) and `API <url>` on stderr,
   then waits. Run it in the background or with a long timeout: it only ends when the person answers.
 - If your environment has its own browser or preview pane, pass `--no-open` and open the URL there instead.
+- After a browser opens the page, check every variant and requested state when possible. Watch stderr for
+  `element compare: B failed: <error>`. Errors appear once per round after rendering. Check that the cards
+  show the intended data, since a signed-out session or disabled queries can leave them empty.
+- If a variant fails, check its props and imports first. For missing context, check `element.config.*`,
+  tests and stories. Reuse just the needed providers in the scratch file with local fixtures. Preserve
+  existing wrappers and avoid app startup code, live credentials and writes. Save and verify again.
 - If you have the `show_compare` tool (from `show-element mcp`), run the command with `--keep --no-open` in the
   background and call `show_compare` with the API URL: the options appear in the chat as pictures to pick from,
   with a link to the live page. Then end your turn with one line at most; the chat already shows the captions.
   Their answer arrives as their next message ("Go with B: …"). For another round, save the scratch file and call
   `show_compare` again.
-- Check the command's stderr before pointing the person at the page. A variant that fails to render prints
-  `element compare: B failed: <error>`, once per round. The page finds errors by rendering, so they show up a few
-  seconds after it opens. Fix the scratch file and save; the page updates in place. Don't hand the person a
-  broken option.
 - Show the person the URL. They scan the variants on a canvas, open one to use it at real size, pick one and say
   anything they'd change. Tell them in one line what you're asking. Don't repeat the captions.
 
@@ -82,8 +85,8 @@ The command exits with one line of JSON on stdout:
 ## 4. Iterate or finish
 
 - If `go` is null, rewrite the scratch file with a new round built from their answer and
-  run `show-element compare` again. For several rounds, run it once with `--keep` instead: every save of the file
+  rerun the command above. For several rounds, run it once with `--keep`. Every save of the file
   starts a new round in the same tab, each answer is printed as a JSON line, and
   `curl -s "<API>/choice?wait=600"` waits for the next one.
-- When there's a `go`, build that variant into the real component or page with their comment applied, delete the
-  scratch file, and continue. If the comment changes it substantially, show one more round first.
+- When there's a `go`, build that variant into the real component or page with their comment applied. Delete
+  only the scratch file you created. If the comment changes it substantially, show one more round first.

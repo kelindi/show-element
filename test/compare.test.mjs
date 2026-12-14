@@ -24,14 +24,14 @@ const variants = `
   export const MAX = Math.max(1, 2)
 `
 
-const makeProject = (t, files = { 'src/scratch/Cta.tsx': variants }) => makeReactProject(t, 'element-compare-', 'compare-fixture', files)
+const makeProject = (t, files = { '.element/scratch/Cta.tsx': variants }) => makeReactProject(t, 'element-compare-', 'compare-fixture', files)
 
 // Compare opens a browser by default; tests never do.
 const compare = (t, project, args) => startCli(t, project, ['compare', ...args, '--no-open'], { withApi: true, stream: 'stderr' })
 
 test('show-element compare shows variants side by side and hands the answer to the agent', { timeout: 90000 }, async (t) => {
   const project = await makeProject(t)
-  const run = await compare(t, project, ['src/scratch/Cta.tsx', '--keep', '--question', 'Which checkout button?', '--props', '{"label":"Buy"}'])
+  const run = await compare(t, project, ['.element/scratch/Cta.tsx', '--keep', '--question', 'Which checkout button?', '--props', '{"label":"Buy"}'])
 
   const session = await (await fetch(run.api)).json()
   assert.deepEqual(session.variants.map(({ id, caption }) => [id, caption]), [
@@ -104,10 +104,10 @@ test('show-element compare shows variants side by side and hands the answer to t
   const answer = await waiting
   assert.deepEqual(answer, { go: 'Outline', comment: 'but keep the price visible', viewing: { device: 'desktop', theme: 'dark', state: null } })
   await page.getByRole('status').filter({ hasText: 'Sent: go with Outline.' }).waitFor()
-  assert.deepEqual(JSON.parse(run.stdout().trim()), { file: 'src/scratch/Cta.tsx', ...answer })
+  assert.deepEqual(JSON.parse(run.stdout().trim()), { file: '.element/scratch/Cta.tsx', ...answer })
 
   // Editing the file is the next round: a new artboard appears and the answer starts over.
-  await writeFile(join(project, 'src/scratch/Cta.tsx'), variants + '\n/** Text only. */\nexport const Quiet = () => <a href="#">Pay quietly</a>\n')
+  await writeFile(join(project, '.element/scratch/Cta.tsx'), variants + '\n/** Text only. */\nexport const Quiet = () => <a href="#">Pay quietly</a>\n')
   await page.frameLocator('iframe[title="Variant Quiet"]').getByRole('link', { name: 'Pay quietly' }).waitFor()
   await page.waitForFunction(() => document.querySelector('.cmp-comment').placeholder === 'Not quite? Say what to try next…')
   assert.equal((await fetch(run.api + '/choice')).status, 204)
@@ -214,7 +214,7 @@ test('show-element compare renders re-exported variants and tells the agent whic
 
 test('show-element compare --states renders one export in named prop sets and exits with the answer', { timeout: 60000 }, async (t) => {
   const project = await makeProject(t)
-  const run = await compare(t, project, ['src/scratch/Cta.tsx', '--export', 'Outline', '--states', '{"Short":{"label":"Pay"},"Long":{"label":"Complete purchase and pay now"}}'])
+  const run = await compare(t, project, ['.element/scratch/Cta.tsx', '--export', 'Outline', '--states', '{"Short":{"label":"Pay"},"Long":{"label":"Complete purchase and pay now"}}'])
   const session = await (await fetch(run.api)).json()
   assert.deepEqual(session.variants.map((variant) => [variant.id, variant.export, variant.props]), [
     ['Short', 'Outline', { label: 'Pay' }],
@@ -227,7 +227,7 @@ test('show-element compare --states renders one export in named prop sets and ex
   const [code] = await run.exited
   assert.equal(code, 0)
   // Posted by hand, without saying what was on screen.
-  assert.deepEqual(JSON.parse(run.stdout()), { file: 'src/scratch/Cta.tsx', go: 'Long', comment: '', viewing: null })
+  assert.deepEqual(JSON.parse(run.stdout()), { file: '.element/scratch/Cta.tsx', go: 'Long', comment: '', viewing: null })
 })
 
 test('show-element compare --states without --export shows every variant in every state', { timeout: 90000 }, async (t) => {

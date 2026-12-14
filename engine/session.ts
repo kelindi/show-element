@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 
 import { parseStage, type Stage } from './stage'
-import { parseChoice, parseErrorReport, type Choice, type NamedState, type Variant, type VariantError } from './variants'
+import { parseChoice, parseErrorReport, parseFrameError, type Choice, type NamedState, type Variant, type VariantError } from './variants'
 
 export type Props = Record<string, unknown>
 
@@ -95,6 +95,8 @@ export async function startSession(
   let errorListener: (variant: string, error: VariantError) => void = () => {}
   // The failures already passed on this round, as variant + message: frames repeat them on every render.
   let reported = new Set<string>()
+  // A frame report describes an existing revision. Broadcasting it would trigger another render.
+  let render: { error: VariantError | null; providers: string[] } | null = null
   const session: SessionState = {
     id,
     file,
@@ -112,6 +114,7 @@ export async function startSession(
 
   const event = () => 'data: ' + JSON.stringify(session) + '\n\n'
   function notify() {
+    render = null
     session.revision++
     const data = event()
     for (const client of clients) client.write(data)
@@ -134,7 +137,7 @@ export async function startSession(
     }
 
     const url = new URL(req.url ?? '/', apiUrl)
-    if (req.method === 'OPTIONS' && [path, path + '/reset', path + '/choice', path + '/error'].includes(url.pathname)) {
+    if (req.method === 'OPTIONS' && [path, path + '/reset', path + '/render', path + '/choice', path + '/error'].includes(url.pathname)) {
       res.writeHead(204, {
         'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
         'Access-Control-Allow-Headers': 'Content-Type',
@@ -152,6 +155,28 @@ export async function startSession(
       session.resetKey++
       notify()
       return json(200, session)
+    }
+    if (url.pathname === path + '/render' && !session.variants) {
+      if (req.method === 'GET') {
+        return json(200, {
+          revision: session.revision,
+          status: !render ? 'pending' : render.error ? 'error' : 'rendered',
+          error: render?.error ?? null,
+          providers: render?.providers ?? [],
+        })
+      }
+      if (req.method !== 'POST') return json(405, { error: 'Use GET or POST.' })
+      if (!sentJson(req)) return unsupported()
+      try {
+        const report = await readJson(req)
+        if (!isObject(report) || !Number.isInteger(report.revision)) throw new Error('Expected a render revision.')
+        const providers = report.providers ?? []
+        if (!Array.isArray(providers) || providers.some(name => typeof name !== 'string')) throw new Error('Expected provider names.')
+        if (report.revision === session.revision) render = { error: parseFrameError(report.error), providers }
+        return json(200, { ok: true })
+      } catch (error) {
+        return invalid(error)
+      }
     }
     // element compare: a variant's frame failed to render (or rendered again, with error null).
     if (url.pathname === path + '/error' && session.variants) {

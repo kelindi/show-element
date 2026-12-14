@@ -16,7 +16,28 @@ npx show-element src/Button.tsx --props '{"children":"Save"}' --open
 
 Or install it locally: `npm install -D show-element`.
 
-Use the floating menu to edit props, switch exports, and adjust theme, width, layout, or grid live. To wrap previews in app providers, add a project-root `element.config.tsx` that default-exports `{ wrapper }`.
+Use the floating menu to edit props, switch exports, and adjust theme, width, layout, or grid live.
+
+## Providers
+
+When a hook reports a missing provider, Element retries with the project's installed library. NextAuth gets a signed-out session. TanStack React Query gets an empty client with automatic queries disabled by default. Explicit query options can override those defaults.
+
+For a signed-in preview, seeded data, or custom contexts, add an `element.config.tsx` at the app root. Your providers take precedence. For example, to preview a signed-in user without contacting an auth server, pass fixture data through NextAuth's context.
+
+```tsx
+import { SessionContext } from 'next-auth/react'
+import type { ReactNode } from 'react'
+
+const session = { user: { name: 'Sam' }, expires: '2099-01-01T00:00:00Z' }
+
+export default {
+  wrapper: ({ children }: { children: ReactNode }) => (
+    <SessionContext.Provider value={{ data: session, status: 'authenticated', update: async () => session }}>
+      {children}
+    </SessionContext.Provider>
+  ),
+}
+```
 
 ## Frameworks
 
@@ -48,6 +69,12 @@ In chat apps that show MCP Apps views, such as Claude desktop, `show-element mcp
 ```
 
 Each file preview also prints a local session `API` URL (`GET`, `PATCH`, `POST /reset`) for updating props, exports, or stage live.
+
+For a single component, `GET <api>/render` returns the last browser report for the current revision. The status stays `pending` until a browser reports a result. A `rendered` status means React mounted the preview. Check the content if it depends on authentication or data. An `error` includes the title and message from the preview panel.
+
+```json
+{"revision":0,"status":"rendered","error":null,"providers":["SessionProvider"]}
+```
 
 ## CLI options
 

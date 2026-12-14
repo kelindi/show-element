@@ -11,8 +11,11 @@ and the page follows your edits as you save.
 
 ## 1. Open it
 
+Run from the app package, even in a monorepo. Start with the component itself and realistic sample props.
+Let Element try its built-in providers before writing any configuration.
+
 ```sh
-npx show-element src/components/Invoice.tsx --export Invoice --props '{"status":"overdue","total":1240}'
+npx --yes show-element@latest src/components/Invoice.tsx --export Invoice --props '{"status":"overdue","total":1240}'
 ```
 
 - In a Vite project, the app's dev server must be running (Element attaches to it); other projects need nothing.
@@ -22,10 +25,7 @@ npx show-element src/components/Invoice.tsx --export Invoice --props '{"status":
   open the URL there.
 - Without `--export`, Element shows the default export, or the file's only component. A file with several
   components and no default opens on a list of them; pass `--export` to skip it.
-- Props are JSON, so functions can't be passed: leave callbacks out.
-- A component that needs a provider (theme, router, query client, i18n) needs a project-root `element.config.tsx`
-  that default-exports `{ wrapper }`, a component that wraps `children` in those providers. The preview tells you
-  which provider is missing.
+- Props are JSON. For required callbacks or JSX, pass them in a small preview component in `.element/scratch/`.
 - Pages and route files start full size; components start centered. `--layout centered|padded|full` and
   `--theme light|dark` change that.
 
@@ -40,6 +40,7 @@ curl -s -X PATCH "$API" -H 'Content-Type: application/json' -d '{"export":"Invoi
 curl -s -X PATCH "$API" -H 'Content-Type: application/json' -d '{"stage":{"theme":"dark","layout":"padded"}}'
 curl -s -X POST "$API/reset"   # remount with the current props: mount effects and entrances run again
 curl -s "$API"                 # what is showing now
+curl -s "$API/render"          # latest render report from the open preview
 ```
 
 - `props` merges into the current props; `unsetProps` removes them.
@@ -48,12 +49,18 @@ curl -s "$API"                 # what is showing now
 
 ## 3. Look before you say it's done
 
-- If you can see web pages (a browser tool, screenshots), open the preview URL and check it yourself before
-  pointing the person at it.
-- When the component can't render, the page says what failed and where, with the code frame: a crash, a
-  missing provider, props it needs, a file that doesn't compile, an import that isn't there. Fix it and save;
-  the preview comes back on its own.
-- Give the person the URL in one line and say which state it's showing.
+- Open the URL in a browser. Check `$API/render` for the current revision. `pending` needs a browser
+  viewing the page, `error` includes a title and message, and `rendered` means React rendered the preview.
+  Check `providers` for fallbacks. Element can supply a signed-out NextAuth session and a React Query
+  client with queries disabled by default. Inspect the frame for the requested content when possible.
+- If it fails, read the error panel and CLI output. Check the export, props and import paths first.
+  Fix the preview inputs, then check the render again.
+- For missing context, look at the app's `element.config.*`, tests, stories and app providers. Reuse the
+  smallest relevant provider with local fixture data. Avoid live credentials, writes and app startup code.
+  Keep one-off fixes in the scratch component. For shared setup, preserve existing config and extend its
+  wrapper. A new app-root `element.config.tsx` default-exports `{ wrapper }`, where `wrapper` renders
+  `children` inside the providers. Restart Element after adding a new config file.
+- Give the person the URL and the state in one line. Mention any stand-ins or anything you couldn't verify.
 
 When there is more than one reasonable way to build it, show the options side by side and let the person pick
 with the compare-variants skill instead.

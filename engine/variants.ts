@@ -166,8 +166,12 @@ export function parseErrorReport(input: unknown, variants: Variant[]): { variant
   if (!isObject(input)) throw new Error('An error report must be an object.')
   const { variant, error = null } = input
   if (!variants.some((candidate) => candidate.id === variant)) throw new Error('variant must be one of: ' + variants.map((candidate) => candidate.id).join(', ') + '.')
-  if (error === null) return { variant: variant as string, error }
+  return { variant: variant as string, error: parseFrameError(error) }
+}
+
+export function parseFrameError(error: unknown): VariantError | null {
+  if (error === null) return null
   const text = (value: unknown) => typeof value === 'string' && value.length <= 8000
   if (!isObject(error) || !text(error.title) || !text(error.message)) throw new Error('error must be {title, message} or null.')
-  return { variant: variant as string, error: { title: error.title as string, message: error.message as string } }
+  return { title: error.title as string, message: error.message as string }
 }

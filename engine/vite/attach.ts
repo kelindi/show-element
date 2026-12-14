@@ -123,7 +123,7 @@ export async function attachVite(
         wrapper: wrapper ? { specifier: importPath(entry.dir, wrapper), path: JSON.stringify(toPosix(relative(project, wrapper))) } : null,
         component: importPath(entry.dir, file),
         path: JSON.stringify(toPosix(relative(project, file))),
-        root: JSON.stringify(toPosix(project)),
+        root: project,
         initial: 'null',
         apiUrl: JSON.stringify(session.apiUrl),
         framework: tanstack ? await tanstackFrameSource(tanstack, (path) => importPath(entry.dir, path)) : undefined,

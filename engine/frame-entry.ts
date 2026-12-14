@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises'
+import { resolveFromProject, toPosix } from './project'
 
 /**
- * Every field except `prelude` is a JavaScript expression spliced into the module, not a value:
+ * Every field except `prelude`, `framework` and `root` is a JavaScript expression spliced into the module:
  * pass literals through JSON.stringify.
  */
 export interface FrameEntry {
@@ -14,7 +15,7 @@ export interface FrameEntry {
   /** The component's import specifier, and its project path, which its error panels show. */
   component: string
   path: string
-  /** The project's absolute directory, with forward slashes: error panels name Vite's modules relative to it. */
+  /** The project's absolute directory, used for optional package resolution and relative paths in errors. */
   root: string
   /** The state rendered when there is neither a parent frame nor a session API. */
   initial: string
@@ -26,6 +27,27 @@ export interface FrameEntry {
   framework?: string
 }
 
+// Vite resolves even lazy imports during transformation. Emit only packages installed by the app,
+// using the same bare specifiers as its hooks so both receive the same React contexts.
+export function providerPackages(root: string) {
+  return ['next-auth/react', '@tanstack/react-query'].filter(specifier => {
+    try {
+      resolveFromProject(root, specifier)
+      return true
+    } catch {
+      return false
+    }
+  })
+}
+
+function providerLoaders(packages: string[]) {
+  const loaders = packages.map(specifier => {
+    const id = JSON.stringify(specifier)
+    return `${id}: () => import(${id})`
+  })
+  return '{' + loaders.join(', ') + '}'
+}
+
 /**
  * The frame's module: Element's renderer followed by code that loads the project's CSS, element.config
  * and the component, then calls `mountPreview`. The renderer is inlined rather than imported so the
@@ -33,10 +55,14 @@ export interface FrameEntry {
  */
 export async function frameEntrySource(entry: FrameEntry) {
   const runtime = await readFile(new URL('./render.js', import.meta.url), 'utf8')
+  const packages = providerPackages(entry.root)
   // Dynamic imports keep a failing stylesheet, config or component inside Element's error panel.
   return [
     runtime,
     entry.prelude ?? '',
+    // NextAuth reads process.env while importing, including on attached Vite servers. Only fill
+    // a missing browser global inside the preview frame. Never copy the host's environment.
+    packages.includes('next-auth/react') ? "globalThis.process ??= { env: { NODE_ENV: 'development' } }" : '',
     `let componentExports = {}, config = {}, loadError = null, where = 'load', failed = ${entry.path}`,
     'try {',
     ...entry.css.map((specifier) => `  await import(${specifier})`),
@@ -53,6 +79,7 @@ export async function frameEntrySource(entry: FrameEntry) {
     '}',
     entry.framework ?? '',
     `const framework = ${entry.framework ? 'previewFramework(config, previewLoaders)' : 'undefined'}`,
-    `mountPreview(componentExports, config?.wrapper, ${entry.initial}, ${entry.apiUrl}, { loadError, where, path: failed, root: ${entry.root}, framework })`,
+    `const providers = ${providerLoaders(packages)}`,
+    `mountPreview(componentExports, config?.wrapper, ${entry.initial}, ${entry.apiUrl}, { loadError, where, path: failed, root: ${JSON.stringify(toPosix(entry.root))}, framework, providers })`,
   ].join('\n')
 }

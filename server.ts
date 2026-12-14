@@ -12,7 +12,7 @@ import { startSession, type CompareOptions } from './engine/session'
 import { parseStates, readVariants, type Variant } from './engine/variants'
 import { defaultLayout, stageFromFlags, type FileStage } from './engine/stage'
 import { onExitSignals } from './engine/exit'
-import { frameEntrySource } from './engine/frame-entry'
+import { frameEntrySource, providerPackages } from './engine/frame-entry'
 import { attachVite, isViteProject } from './engine/vite/attach'
 import paths from 'vite-tsconfig-paths'
 import { inspectProject, toPosix } from './engine/project'
@@ -69,6 +69,7 @@ Session API (the printed API URL; send JSON with Content-Type: application/json)
   GET   <api>           Current props, export and stage
   PATCH <api>           Merge {"props":{...}}, {"unsetProps":[...]}, {"export":"Name"}
                         or {"stage":{"theme":"dark","layout":"padded","background":null}}
+  GET   <api>/render    Single preview: last browser result for this revision (pending, rendered or error)
   POST  <api>/reset     Remount the component with the current props
   GET   <api>/choice    element compare: the answer, or 204 before there is one;
                         ?wait=<seconds> holds the request until the person answers
@@ -166,7 +167,7 @@ function projectPlugin(root: string, startPath: string, css: string[], wrapper: 
         // modules import statically (a TanStack route and the route tree that imports it).
         component: '/* @vite-ignore */ new URL(input.file, location.href).href',
         path: 'input.path',
-        root: JSON.stringify(toPosix(root)),
+        root,
         initial: '{export:input.exportName, props:input.props, stage:input.stage, revision:0, resetKey:0}',
         apiUrl: 'input.apiUrl',
         framework: tanstack ? await tanstackFrameSource(tanstack, (file) => JSON.stringify('/' + toPosix(relative(root, file)))) : undefined,
@@ -192,11 +193,18 @@ function projectPlugin(root: string, startPath: string, css: string[], wrapper: 
           const requested = url.searchParams.get('path') ?? ''
           const path = await realpath(resolve(root, requested))
           const rel = relative(root, path)
-          if (rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel) || rel.split(sep).some(part => part.startsWith('.') || ignored.has(part))) {
+          const parts = rel.split(sep)
+          if (rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel) || parts.some(part => ignored.has(part))) {
             res.statusCode = 404
             return res.end('Unknown project path')
           }
           const info = await stat(path)
+          const isStart = rel === startPath
+          // A CLI target may live in .element/scratch or another hidden folder. Keep its siblings and directories out of the browser.
+          if (parts.some(part => part.startsWith('.')) && !(isStart && info.isFile())) {
+            res.statusCode = 404
+            return res.end('Unknown project path')
+          }
           res.setHeader('Content-Type', 'text/html; charset=utf-8')
           res.setHeader('Cache-Control', 'no-store')
           if (info.isDirectory()) {
@@ -209,7 +217,6 @@ function projectPlugin(root: string, startPath: string, css: string[], wrapper: 
             res.statusCode = 404
             return res.end('Select a .tsx, .jsx or .js file')
           }
-          const isStart = rel === startPath
           const selectedExport = url.searchParams.get('export') ?? (isStart ? exportName : undefined)
           // Only the file named on the command line is bound to the session API.
           const session = isStart ? apiUrl : undefined
@@ -370,6 +377,7 @@ export async function main(args: string[]) {
   // Vite would default to node_modules/.vite, the cache the project's own dev server is using; pre-bundling
   // there replaces that server's dependencies under it (its next lazy import fails as "Outdated Optimize Dep").
   const packageDir = nearestPackage(root)
+  const providers = providerPackages(root)
   const server = await createServer({
     root, configFile:false, appType:'custom',
     ...(packageDir ? {cacheDir: join(packageDir, 'node_modules/.vite/show-element')} : {}),
@@ -380,7 +388,7 @@ export async function main(args: string[]) {
       ...(project.tanstack?.start ? [tanstackStartPlugin()] : []), react(), paths({root}), ...project.extraPlugins],
     // @vitejs/plugin-react already dedupes and pre-bundles react, react-dom and the JSX runtimes; the
     // renderer also needs react-dom/client. reactFallbackPlugin drops whatever the project lacks from both.
-    optimizeDeps:{include:['react-dom/client', ...(project.tanstack ? ['@tanstack/react-router'] : [])]},
+    optimizeDeps:{include:['react-dom/client', ...providers, ...(project.tanstack ? ['@tanstack/react-router'] : [])]},
   })
   try {
     await server.listen()

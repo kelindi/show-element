@@ -277,17 +277,44 @@ let lastReport = ''
  * Tells the shell whether the preview rendered (`details` null) or failed, so a comparison can mark the
  * variant and tell the agent. Repeats only for a new revision: an error that outlives a change is news.
  */
-function reportError(details, revision) {
+function reportError(details, revision, providers = []) {
   if (window.parent === window) return
-  const error = details ? { title: details.title, message: details.message } : null
-  const key = JSON.stringify([error, revision])
+  // The session API accepts up to 8,000 characters per field, including compiler diagnostics.
+  const error = details ? { title: details.title.slice(0, 8000), message: (details.message ?? '').slice(0, 8000) } : null
+  const key = JSON.stringify([error, revision, providers])
   if (key === lastReport) return
   lastReport = key
-  window.parent.postMessage({ type: 'show-element:error', error }, location.origin)
+  window.parent.postMessage({ type: 'show-element:error', error, revision, providers }, location.origin)
+}
+
+// Match the hooks' own diagnostics, never a generic mention of a provider.
+function missingProvider(error) {
+  if (errorInfo(error)) return null
+  const message = messageOf(error)
+  if (/\[next-auth\]:\s*`?useSession`? must be wrapped in a <SessionProvider\s*\/?>/.test(message)) return 'next-auth/react'
+  if (message === 'No QueryClient set, use QueryClientProvider to set one') return '@tanstack/react-query'
+  return null
+}
+
+async function previewProvider(id, load) {
+  const mod = await load()
+  if (id === 'next-auth/react') {
+    // SessionProvider itself can fetch, poll or sync with other tabs. Provide the hook's context directly.
+    const context = mod.SessionContext ?? mod.default?.SessionContext
+    if (!context?.Provider) return null
+    const value = { data: null, status: 'unauthenticated', update: async () => null }
+    console.info('Element supplied a signed-out NextAuth session for this preview.')
+    return child => h(context.Provider, { value }, child)
+  }
+  const { QueryClient, QueryClientProvider } = mod.QueryClient ? mod : mod.default ?? {}
+  if (!QueryClient || !QueryClientProvider) return null
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+  console.info('Element supplied an empty QueryClient with automatic queries disabled by default.')
+  return child => h(QueryClientProvider, { client }, child)
 }
 
 class PreviewBoundary extends Component {
-  state = { error: null, componentStack: '', revision: this.props.revision }
+  state = { error: null, componentStack: '', revision: this.props.revision, providers: {} }
 
   static getDerivedStateFromError(error) {
     return { error: { value: error } }
@@ -298,13 +325,34 @@ class PreviewBoundary extends Component {
     return null
   }
 
-  componentDidCatch(_error, info) {
-    this.setState({ componentStack: info?.componentStack ?? '' })
+  pendingProvider() {
+    const { error, providers } = this.state
+    const id = error && missingProvider(error.value)
+    return id && this.props.loaders?.[id] && !Object.hasOwn(providers, id) ? id : null
+  }
+
+  async componentDidCatch(_error, info) {
+    const componentStack = info?.componentStack ?? ''
+    const id = this.pendingProvider()
+    if (!id) return this.setState({ componentStack })
+    const { error } = this.state
+    // A failed import or incompatible library keeps the original error. Record even unsuccessful
+    // attempts so a second exception from the same hook can never create a retry loop.
+    const wrap = await previewProvider(id, this.props.loaders[id]).catch(() => null)
+    this.setState(state => state.error !== error ? null : {
+      providers: { ...state.providers, [id]: wrap },
+      error: wrap ? null : error,
+      componentStack: wrap ? '' : componentStack,
+    })
   }
 
   componentDidMount() {
+    if (this.pendingProvider()) return
     markError(this.state.error !== null)
-    reportError(this.state.error && describeError(this.state.error.value, this.props.context), this.props.revision)
+    const providers = Object.keys(this.state.providers)
+      .filter(id => this.state.providers[id])
+      .map(id => id === 'next-auth/react' ? 'SessionProvider' : 'QueryClientProvider')
+    reportError(this.state.error && describeError(this.state.error.value, this.props.context), this.props.revision, providers)
   }
 
   componentDidUpdate() {
@@ -312,7 +360,13 @@ class PreviewBoundary extends Component {
   }
 
   render() {
-    if (this.state.error === null) return this.props.children
+    if (this.state.error === null) {
+      // Existing wrappers stay closest to the component and retain precedence.
+      let child = this.props.children
+      for (const wrap of Object.values(this.state.providers)) if (wrap) child = wrap(child)
+      return child
+    }
+    if (this.pendingProvider()) return null
     const details = describeError(this.state.error.value, this.props.context)
     details.componentStack = cleanStack(this.state.componentStack)
       .split('\n')
@@ -565,7 +619,7 @@ export function mountPreview(moduleExports, Wrapper, initial, apiUrl, options = 
         : file + ' has ' + count + ' component' + (names.length === 1 ? '' : 's')
       markError(false)
       // Without a name it's a file browser asking for a pick; a missing export is a failure.
-      reportError(name ? { title, message: '' } : null, revision)
+      reportError({ title, message: '' }, revision)
       const links = names.map((candidate) => {
         const url = new URL(location.href)
         url.searchParams.set('export', candidate)
@@ -593,7 +647,7 @@ export function mountPreview(moduleExports, Wrapper, initial, apiUrl, options = 
     const element = h(component, state.props)
     const framed = framework ? framework.wrap(element, component) : element
     const preview = Wrapper ? h(Wrapper, { stage, theme }, framed) : framed
-    root.render(h(PreviewBoundary, { key: state.resetKey, revision, context }, preview))
+    root.render(h(PreviewBoundary, { key: JSON.stringify([state.resetKey, name]), revision, context, loaders: options.providers }, preview))
   }
 
   function render(state, resolvedTheme) {

@@ -113,6 +113,11 @@ export function createStore(config: ShellConfig) {
     fetch(config.apiUrl + '/error', jsonRequest('POST', { variant, error })).catch(() => {})
   }
 
+  function reportRender(revision: number, error: VariantError | null, providers: string[]) {
+    if (!config.apiUrl) return
+    fetch(config.apiUrl + '/render', jsonRequest('POST', { revision, error, providers })).catch(() => {})
+  }
+
   /** Remounts the component, discarding its local state. */
   function remount() {
     if (!config.apiUrl) {
@@ -151,6 +156,7 @@ export function createStore(config: ShellConfig) {
     patch,
     answer,
     reportError,
+    reportRender,
     remount,
     connect,
   }

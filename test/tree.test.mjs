@@ -160,6 +160,26 @@ test('a file preview on the standalone server can list the components beside it;
   assert.equal(await page.locator('.pm-all').isHidden(), true)
 })
 
+test('a hidden folder allows only the component selected on the command line', { timeout: 60000 }, async (t) => {
+  const project = await makeProject(t)
+  await writeFiles(project, { '.cache/Other.tsx': component('Other') })
+  const outside = await makeTempDir(t, 'element-outside-')
+  await writeFiles(outside, { 'Outside.tsx': component('Outside') })
+  await symlink(outside, join(project, 'linked'), 'junction')
+  const preview = await startCli(t, project, ['.cache/Cached.tsx'])
+  const page = await newPage(t)
+  const response = await page.goto(preview.url)
+  assert.equal(response.status(), 200)
+  assert.equal(await page.frameLocator('iframe[title="Component preview"]').getByTestId('shown').textContent(), 'Cached')
+
+  const route = (path) => new URL('/__show_element__/?path=' + encodeURIComponent(path), preview.url)
+  for (const path of ['.cache', '.cache/Other.tsx', 'dist/Built.tsx', 'linked/Outside.tsx']) {
+    assert.equal((await fetch(route(path))).status, 404, path)
+  }
+  const tree = await (await fetch(route(''))).text()
+  assert.doesNotMatch(tree, /Cached\.tsx|Other\.tsx/)
+})
+
 test('a directory opens in the browser unless --no-open; one without components says so', { timeout: 60000 }, async (t) => {
   const project = await makeTempDir(t, 'element-tree-empty-')
   await writeFiles(project, {

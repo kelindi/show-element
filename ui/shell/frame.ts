@@ -1,4 +1,5 @@
 import type { Stage } from '../../engine/stage'
+import type { VariantError } from '../../engine/variants'
 import { $ } from './dom'
 import type { ShellState } from './state'
 
@@ -9,6 +10,7 @@ export interface FrameEvents {
   exports(names: string[] | undefined, active: string | undefined): void
   /** An export was picked inside the preview. */
   select(name: string): void
+  report(revision: number, error: VariantError | null, providers: string[]): void
   /** A key was pressed inside the preview. */
   keydown(event: KeyboardEvent): void
   /** The preview's error panel asked for the Props tab. */
@@ -20,6 +22,7 @@ type FrameMessage =
   | { type: 'show-element:exports'; names?: unknown; active?: string }
   | { type: 'show-element:select'; name?: unknown }
   | { type: 'show-element:props' }
+  | { type: 'show-element:error'; revision: number; error: VariantError | null; providers: string[] }
 
 const listed = (names: unknown) => (Array.isArray(names) && names.length ? (names as string[]) : undefined)
 
@@ -40,6 +43,8 @@ export function createFrame(src: string, events: FrameEvents) {
       events.exports(listed(data.names), data.active)
     } else if (data?.type === 'show-element:select' && typeof data.name === 'string') {
       events.select(data.name)
+    } else if (data?.type === 'show-element:error') {
+      events.report(data.revision, data.error, data.providers)
     } else if (data?.type === 'show-element:props') {
       events.props()
     }

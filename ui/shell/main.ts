@@ -28,6 +28,7 @@ function startPreview(config: ShellConfig) {
   const panel = createPanel()
   const tabs = createTabs()
   const frame = createFrame(config.frame, {
+    report: store.reportRender,
     ready(names, auto) {
       if (names) store.exports.names = names
       if (!store.exports.active && auto) store.exports.active = auto
