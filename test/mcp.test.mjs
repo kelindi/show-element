@@ -27,9 +27,11 @@ async function startComparison(t, args = []) {
 
 /** Starts `show-element mcp` and returns `request(method, params)` and `call(tool, args)` over its stdio. */
 async function startMcp(t, browser) {
-  // Playwright's Chromium when it's installed; otherwise Element finds the system's Chrome itself.
+  // Ubuntu runners permit sandboxed Chrome at its installed path. Keep
+  // the normal browser sandbox enabled when testing the capture process.
   const env = { ...process.env }
-  if (existsSync(chromium.executablePath())) env.SHOW_ELEMENT_BROWSER = chromium.executablePath()
+  if (process.platform === 'linux' && existsSync('/usr/bin/google-chrome')) env.SHOW_ELEMENT_BROWSER = '/usr/bin/google-chrome'
+  else if (existsSync(chromium.executablePath())) env.SHOW_ELEMENT_BROWSER = chromium.executablePath()
   if (browser) env.SHOW_ELEMENT_BROWSER = browser
   const child = spawn(process.execPath, [cli, 'mcp'], { env, stdio: ['pipe', 'pipe', 'ignore'] })
   const exited = once(child, 'exit')
