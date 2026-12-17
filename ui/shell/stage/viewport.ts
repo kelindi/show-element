@@ -7,11 +7,27 @@ import { $, isKeyed } from '../dom'
 export function createViewport(changed: () => void) {
   const shell = $('#viewport-shell')
   const frame = $('#viewport-frame')
+  const content = $('#viewport-content')
   const handle = $('#viewport-handle')
   const badge = $('#viewport-badge')
   let width = 0
+  let available = 0
   let tween = 0
   let resize: { id: number; startX: number; startWidth: number } | null = null
+
+  // Keep the iframe's CSS viewport at the selected breakpoint. Only its presentation
+  // shrinks, uniformly, when the pane is narrower. The handle and badge stay full size.
+  function fit() {
+    const scale = width && available > 0 ? Math.min(1, available / width) : 1
+    content.style.width = scale < 1 ? width + 'px' : ''
+    content.style.height = scale < 1 ? 100 / scale + '%' : ''
+    content.style.transform = scale < 1 ? 'scale(' + scale + ')' : ''
+    if (width) badge.textContent = width + 'px' + (scale < 1 ? ' · ' + Math.round(scale * 100) + '%' : '')
+  }
+  new ResizeObserver(([entry]) => {
+    available = entry.contentRect.width
+    fit()
+  }).observe(frame)
 
   function apply() {
     const constrained = width > 0
@@ -20,16 +36,18 @@ export function createViewport(changed: () => void) {
     badge.hidden = !constrained
     if (constrained) {
       frame.style.setProperty('--vp-width', width + 'px')
-      badge.textContent = width + 'px'
     } else {
       frame.style.removeProperty('--vp-width')
     }
+    fit()
     changed()
   }
 
   /** With `eased`, the frame resizes in view (a preset was picked); a drag follows the pointer exactly. */
   function setWidth(next: number, eased = false) {
-    width = next > 0 ? Math.max(240, Math.min(Math.round(next), 2400)) : 0
+    const target = next > 0 ? Math.max(240, Math.min(Math.round(next), 2400)) : 0
+    if (target === width) return
+    width = target
     if (eased && !isKeyed()) {
       frame.setAttribute('data-tween', '')
       clearTimeout(tween)
@@ -41,7 +59,9 @@ export function createViewport(changed: () => void) {
   handle.onpointerdown = (event) => {
     if (!event.isPrimary || event.button !== 0) return
     event.preventDefault()
-    resize = { id: event.pointerId, startX: event.clientX, startWidth: frame.getBoundingClientRect().width }
+    clearTimeout(tween)
+    frame.removeAttribute('data-tween')
+    resize = { id: event.pointerId, startX: event.clientX, startWidth: width }
     document.body.setAttribute('data-resizing', '')
     handle.setPointerCapture(event.pointerId)
   }

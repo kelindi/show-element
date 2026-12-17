@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { createServer as httpServer } from 'node:http'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { browserPages, freePort, linkDeps, makeTempDir, sendJson, startAttached, startVite, writeFiles } from './helpers.mjs'
+import { browserPages, freePort, linkDeps, makeTempDir, sendJson, startAttached, startCli, startVite, writeFiles } from './helpers.mjs'
 
 const newPage = browserPages()
 
@@ -67,6 +67,19 @@ test(
     assert.match(await (await fetch(origin + '/studio/')).text(), /Original app/)
 
     const page = await newPage(t)
+    await page.addInitScript(() => {
+      window.propStreams = []
+      window.EventSource = class extends EventSource {
+        constructor(url) {
+          super(url)
+          if (new URL(this.url).pathname.endsWith('/props')) {
+            window.propStreams.push(this)
+            this.addEventListener('message', () => { this.received = true })
+            this.addEventListener('ready', () => { this.received = true })
+          }
+        }
+      }
+    })
     await page.goto(first.url)
     const frame = page.frameLocator('iframe[title="Component preview"]')
     await frame.getByRole('link', { name: 'Button', exact: true }).click()
@@ -112,6 +125,16 @@ test(
     await frame.locator('html.light [data-provider-theme=light]').waitFor()
     await page.getByRole('radio', { name: '375 px', exact: true }).click()
     await page.waitForFunction(() => document.querySelector('#viewport-frame').getBoundingClientRect().width === 375)
+    const originalSize = page.viewportSize()
+    await page.setViewportSize({ width: 805, height: 956 })
+    await page.getByRole('radio', { name: '1024 px', exact: true }).click()
+    await page.waitForFunction(() => {
+      const iframe = document.querySelector('#viewport-content iframe')
+      const box = iframe.getBoundingClientRect()
+      return !document.querySelector('#viewport-frame[data-tween]') && iframe.contentWindow.innerWidth === 1024 &&
+        box.width < innerWidth && Math.abs(box.width / 1024 - box.height / iframe.contentWindow.innerHeight) < 0.002
+    }, null, { timeout: 5000 })
+    await page.setViewportSize(originalSize)
     await page.getByRole('radio', { name: 'Full width', exact: true }).click()
     // The grid is a switch; its size opens in a menu over the panel.
     await page.getByRole('button', { name: 'Grid size: 8 px', exact: true }).click()
@@ -158,21 +181,43 @@ test(
     await page.getByRole('tab', { name: /Props/ }).click()
     const labelInput = page.getByRole('textbox', { name: 'label', exact: true })
     assert.equal(await labelInput.inputValue(), 'Buy')
-    await labelInput.fill('Checkout')
+    const beforeBurst = (await (await fetch(first.api)).json()).revision
+    await labelInput.evaluate(input => {
+      for (let i = 0; i < 250; i++) {
+        input.value = i === 249 ? 'Checkout' : String(i)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+    })
     await frame.getByRole('button', { name: 'Checkout 2' }).waitFor()
+    assert.equal((await (await fetch(first.api)).json()).revision, beforeBurst + 1)
     // An enum's options open in the menu, and picking one updates tone live.
     await page.getByRole('button', { name: 'tone: solid', exact: true }).click()
     await page.getByRole('menuitemradio', { name: 'ghost', exact: true }).click()
     await frame.locator('button[data-tone="ghost"]').waitFor()
     // Tag chip editor adds an item onto the default tags array.
     const tagsInput = page.getByRole('textbox', { name: 'tags', exact: true })
-    await tagsInput.fill('Beta')
-    await tagsInput.press('Enter')
-    await frame.locator('button[data-tags="Alpha,Beta"]').waitFor()
+    await tagsInput.evaluate(input => {
+      for (const value of ['Beta', 'Gamma']) {
+        input.value = value
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+      }
+    })
+    await frame.locator('button[data-tags="Alpha,Beta,Gamma"]').waitFor()
     // Clicking inside the component keeps the popover open and updates local hook state.
     await frame.getByRole('button', { name: 'Checkout 2' }).click()
     await frame.getByRole('button', { name: 'Checkout 4' }).waitFor()
     assert.equal(await panel.evaluate((el) => el.matches(':popover-open')), true)
+    const jsonMode = page.getByRole('button', { name: 'JSON', exact: true })
+    await jsonMode.click()
+    const editor = page.getByRole('textbox', { name: 'Props JSON' })
+    await editor.fill('{"label":"Draft"}')
+    await editor.blur()
+    await sendJson(first.api, { props: { label: 'External' } })
+    await frame.getByRole('button', { name: 'External 4' }).waitFor()
+    assert.equal(await editor.inputValue(), '{"label":"Draft"}')
+    await page.getByRole('button', { name: 'Apply', exact: true }).click()
+    await frame.getByRole('button', { name: 'Draft 4' }).waitFor()
+    await jsonMode.click()
     // Clear restores all props to component defaults.
     await page.getByRole('button', { name: 'Clear', exact: true }).click()
     await frame.locator('button[data-tone="solid"][data-tags="Alpha"]').waitFor()
@@ -183,9 +228,37 @@ test(
     await frame.getByRole('button', { name: 'Save 0' }).click()
     await frame.getByRole('button', { name: 'Save 2' }).waitFor()
 
+    // Type edits update the existing panel, preserving hook state and session props.
+    const addOption = (await readFile(join(project, target), 'utf8')).replace("'solid' | 'ghost'", "'solid' | 'ghost' | 'accent'")
+    await writeFile(join(project, target), addOption)
+    await page.waitForFunction(() => window.propStreams.length === 1)
+    const tone = page.getByRole('button', { name: 'tone: solid', exact: true })
+    await page.getByRole('tab', { name: 'Stage' }).click()
+    await page.waitForFunction(() => window.propStreams[0].readyState === EventSource.CLOSED)
+    await page.getByRole('tab', { name: 'Props' }).click()
+    await page.waitForFunction(() => window.propStreams.length === 2 && window.propStreams[1].received)
+    await tone.click()
+    await page.getByRole('menuitemradio', { name: 'accent' }).waitFor({ timeout: 4000 })
+    await page.keyboard.press('Escape')
+    await frame.getByRole('button', { name: 'Save 2' }).waitFor()
+
+    // A terminal stream error should release the watcher and keep live controls usable.
+    const fallback = page.waitForResponse(response => response.url().includes('/props?show-element-props=snapshot'))
+    await page.evaluate(() => window.propStreams[1].dispatchEvent(new Event('error')))
+    const snapshot = await fallback
+    assert.equal(snapshot.status(), 204)
+    assert.ok(new URL(snapshot.url()).searchParams.get('version'))
+    const uncached = await fetch(first.api + '/props?show-element-props=snapshot')
+    assert.equal(uncached.status, 200)
+    assert.ok(JSON.stringify(await uncached.json()).includes('accent'))
+    assert.equal(uncached.headers.get('x-element-props'), new URL(snapshot.url()).searchParams.get('version'))
+    await page.waitForFunction(() => window.propStreams[1].readyState === EventSource.CLOSED && window.propStreams[2]?.received)
+    await frame.getByRole('button', { name: 'Save 2' }).waitFor()
+
     // Escape closes the popover.
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('#pm-panel').matches(':popover-open'))
+    await page.waitForFunction(() => window.propStreams.every(stream => stream.readyState === EventSource.CLOSED))
     const current = await (await fetch(first.api)).json()
     assert.deepEqual(current.stage, { theme: 'light', grid: 16, background: null, layout: 'centered' })
     assert.deepEqual(current.props, {})
@@ -241,3 +314,81 @@ test(
     assert.equal(git('status', '--porcelain'), '')
   },
 )
+
+test('a running Element project serves attached previews on the same origin', { timeout: 45000 }, async t => {
+  const root = await makeTempDir(t, 'element-reuse-')
+  await linkDeps(root)
+  await writeFiles(root, {
+    'package.json': '{"name":"web","dependencies":{"react":"*","react-dom":"*"}}',
+    'Button.tsx': 'export default function Button({ label }) { return <button>{label}</button> }',
+    'element-preview-other/index.html': '<h1>Unrelated</h1>',
+  })
+  const server = await startCli(t, root, ['.', '--port', String(await freePort())])
+  const preview = await startAttached(t, root, ['Button.tsx', '--props', '{"label":"Confirm"}', '--server', server.url])
+  assert.equal(new URL(preview.url).origin, new URL(server.url).origin)
+  assert.equal((await fetch(new URL('/element-preview-other/index.html', server.url))).status, 404)
+  const page = await newPage(t)
+  await page.goto(preview.url)
+  const frame = page.frameLocator('iframe[title="Component preview"]')
+  await frame.getByRole('button', { name: 'Confirm' }).waitFor()
+  await preview.stop()
+  assert.equal((await fetch(preview.url)).status, 404)
+  assert.equal((await fetch(server.url)).status, 200)
+})
+
+test('closing a preview leaves other tabs on the same Vite server mounted', { timeout: 30000 }, async t => {
+  const project = await makeTempDir(t, 'element-sibling-')
+  await linkDeps(project, ['vite', 'react', 'react-dom', '@vitejs/plugin-react'])
+  await writeFiles(project, {
+    'package.json': '{"name":"siblings","private":true,"type":"module","devDependencies":{"vite":"*"}}',
+    'vite.config.mjs': "import react from '@vitejs/plugin-react'; export default { plugins:[react()], server:{host:'127.0.0.1'} }",
+    'Counter.tsx': `import {useState} from 'react'
+      export default function Counter(){const [n,set]=useState(0);return <button onClick={()=>set(n+1)}>Count {n}</button>}`,
+  })
+  const { app, origin } = await startVite(t, project, { root: project, server: { port: await freePort() } })
+  const page = await newPage(t)
+  const first = await startAttached(t, project, ['Counter.tsx', '--server', origin])
+  await page.goto(first.url)
+  const frame = page.frameLocator('iframe[title="Component preview"]')
+  await frame.getByText('Count 0').waitFor()
+  const second = await startAttached(t, project, ['Counter.tsx', '--server', origin])
+  await page.goto(second.url)
+  await frame.getByText('Count 0').click()
+  await frame.getByText('Count 1').waitFor()
+  const navigations = []
+  page.on('framenavigated', f => navigations.push(f.url()))
+  const removed = new Promise(resolve => {
+    app.watcher.on('unlink', path => { if (path.endsWith('/entry.jsx')) resolve() })
+  })
+  await first.stop()
+  await removed
+  await page.waitForTimeout(250)
+  assert.deepEqual(navigations, [])
+  await frame.getByText('Count 1').waitFor({ timeout: 1000 })
+})
+
+test('a Vite src root loads global styles from the package entry and respects its path aliases', { timeout: 30000 }, async t => {
+  const project = await makeTempDir(t, 'element-vite-src-')
+  await linkDeps(project, ['vite', 'react', 'react-dom', '@vitejs/plugin-react'])
+  await writeFiles(project, {
+    'package.json': '{"name":"src-root","private":true,"type":"module","devDependencies":{"vite":"*"}}',
+    'vite.config.mjs': `
+      import react from '@vitejs/plugin-react'
+      import { fileURLToPath } from 'node:url'
+      export default { root: fileURLToPath(new URL('./src', import.meta.url)), plugins: [react()],
+        resolve: { alias: { '@style': fileURLToPath(new URL('./src/theme', import.meta.url)) } },
+        server: { port: ${await freePort()} } }
+    `,
+    'tsconfig.json': '{"compilerOptions":{"paths":{"@style/*":["./src/theme/*"]}}}',
+    'src/index.html': '<script type="module" src="/main.tsx"></script>',
+    'src/main.tsx': "import '@style/icons.css'",
+    'src/theme/icons.css': 'button::before { content: "caret" }',
+    'src/Button.tsx': 'export default function Button(){return <button>Details</button>}',
+  })
+  const { origin } = await startVite(t, project, { logLevel: 'error' })
+  const preview = await startAttached(t, project, ['src/Button.tsx', '--server', origin])
+  const page = await newPage(t)
+  await page.goto(preview.url)
+  const button = page.frameLocator('iframe').getByRole('button', { name: /Details/ })
+  assert.equal(await button.evaluate(el => getComputedStyle(el, '::before').content), '"caret"')
+})

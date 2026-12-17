@@ -158,7 +158,11 @@
     const text = answerText(go, comment)
     settle(go, comment, 'Sending…')
     try {
-      await call('send_choice', { api: data.api, go, comment })
+      const result = await call('send_choice', { api: data.api, go, comment, round: data.round })
+      if (result?.conflict) {
+        $('status').textContent = result.conflict + ' Open the live page to check.'
+        return
+      }
     } catch (error) {
       // The compare page has closed; the chat still gets the answer.
     }

@@ -14,10 +14,29 @@ import { createServer as viteServer } from 'vite'
 export const packageRoot = fileURLToPath(new URL('../', import.meta.url))
 export const cli = join(packageRoot, 'bin/show-element.mjs')
 
+// Node runs after hooks in registration order. Close pages and stop servers before removing
+// their projects, otherwise Vite can recreate its cache while the directory is being removed.
+const cleanups = new WeakMap()
+function onCleanup(t, dispose) {
+  let stack = cleanups.get(t)
+  if (!stack) {
+    stack = []
+    cleanups.set(t, stack)
+    t.after(async () => {
+      const errors = []
+      for (const close of stack.reverse()) {
+        try { await close() } catch (error) { errors.push(error) }
+      }
+      if (errors.length) throw new AggregateError(errors, 'Fixture cleanup failed')
+    })
+  }
+  stack.push(dispose)
+}
+
 /** A fresh directory (symlinks resolved) that is removed when the test ends. */
 export async function makeTempDir(t, prefix) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), prefix)))
-  t.after(() => rm(dir, { recursive: true, force: true }))
+  onCleanup(t, () => rm(dir, { recursive: true, force: true, maxRetries: 3 }))
   return dir
 }
 
@@ -77,7 +96,7 @@ export function runCli(args, options = {}) {
 export async function startVite(t, project, options = {}) {
   const app = await viteServer({ configFile: join(project, 'vite.config.mjs'), ...options })
   await app.listen()
-  t.after(() => app.close())
+  onCleanup(t, () => app.close())
   return { app, origin: new URL(app.resolvedUrls.local[0]).origin }
 }
 
@@ -124,7 +143,7 @@ export async function startCli(t, cwd, args, { pattern, withApi = false, timeout
     if (child.exitCode === null && child.signalCode === null) child.kill(signal)
     await exited
   }
-  t.after(() => stop())
+  onCleanup(t, () => stop())
   let output = ''
   let stdout = ''
   child.stdout.on('data', (chunk) => {
@@ -155,9 +174,17 @@ export async function startCli(t, cwd, args, { pattern, withApi = false, timeout
 export const startAttached = (t, cwd, args) => startCli(t, cwd, args, { pattern: /Preview\s+(http:\/\/\S+)\s+API\s+(http:\/\/\S+)\n/ })
 
 /** Chromium from Playwright, or installed Chrome (ELEMENT_CHROME_CHANNEL overrides). */
-export function launchBrowser() {
-  const channel = process.env.ELEMENT_CHROME_CHANNEL ?? (existsSync(chromium.executablePath()) ? undefined : 'chrome')
-  return chromium.launch({ channel })
+export async function launchBrowser() {
+  const channel = process.env.ELEMENT_CHROME_CHANNEL
+  if (channel) return chromium.launch({ channel })
+  // Playwright can have only its headless shell installed. executablePath() points
+  // at the full browser even then, so let Playwright resolve its own binary first.
+  try {
+    return await chromium.launch()
+  } catch (error) {
+    if (!String(error).includes("Executable doesn't exist")) throw error
+    return chromium.launch({ channel: 'chrome' })
+  }
 }
 
 /**
@@ -170,7 +197,7 @@ export function browserPages() {
   return async function newPage(t) {
     launched ??= launchBrowser()
     const context = await (await launched).newContext()
-    t.after(() => context.close())
+    onCleanup(t, () => context.close())
     return context.newPage()
   }
 }

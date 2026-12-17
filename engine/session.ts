@@ -1,8 +1,12 @@
+import type { ProjectSamples } from './sample-file'
+import { startStream } from './stream'
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 
+import { createPropReader } from './props'
+import { serveProps } from './prop-stream'
 import { parseStage, type Stage } from './stage'
 import { parseChoice, parseErrorReport, parseFrameError, type Choice, type NamedState, type Variant, type VariantError } from './variants'
 
@@ -35,11 +39,16 @@ export interface SessionState {
   /** In a comparison with `--states` over several exports: every variant renders in each of these. */
   states: NamedState[] | null
   question: string | null
+  /** Changes when the options or question change, independently of stage edits. */
+  round: number
   /** The person's latest answer to a comparison, until the next round. */
   choice: Choice | null
+  /** A --keep comparison can have another round after the current answer. */
+  keep?: boolean
 }
 
 export interface CompareOptions {
+  keep?: boolean
   variants: Variant[]
   /** Named prop sets every variant renders in; null when the states are the variants (or there are none). */
   states: NamedState[] | null
@@ -91,10 +100,11 @@ export async function startSession(
   const id = randomUUID()
   const path = '/api/previews/' + id
   const clients = new Set<ServerResponse>()
+  const waiting = new WeakSet<ServerResponse>()
   const choiceListeners = new Set<(choice: Choice) => void>()
   let errorListener: (variant: string, error: VariantError) => void = () => {}
   // The failures already passed on this round, as variant + message: frames repeat them on every render.
-  let reported = new Set<string>()
+  const reported = new Set<string>()
   // A frame report describes an existing revision. Broadcasting it would trigger another render.
   let render: { error: VariantError | null; providers: string[] } | null = null
   const session: SessionState = {
@@ -109,15 +119,28 @@ export async function startSession(
     variants: compare?.variants ?? null,
     states: compare?.states ?? null,
     question: compare?.question ?? null,
+    round: 0,
     choice: null,
+    ...(compare?.keep ? { keep: true } : {}),
   }
 
   const event = () => 'data: ' + JSON.stringify(session) + '\n\n'
   function notify() {
     render = null
     session.revision++
+    if (!clients.size) return
     const data = event()
-    for (const client of clients) client.write(data)
+    for (const client of clients) {
+      // Events are full snapshots. A slow tab only needs the latest once its buffer drains.
+      if (!client.writableNeedDrain) client.write(data)
+      else if (!waiting.has(client)) {
+        waiting.add(client)
+        client.once('drain', () => {
+          waiting.delete(client)
+          if (!client.destroyed && !client.writableEnded) client.write(event())
+        })
+      }
+    }
   }
 
   const server = createServer(async (req, res) => {
@@ -140,12 +163,18 @@ export async function startSession(
     if (req.method === 'OPTIONS' && [path, path + '/reset', path + '/render', path + '/choice', path + '/error'].includes(url.pathname)) {
       res.writeHead(204, {
         'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type',
+        'Access-Control-Allow-Headers': 'Content-Type, If-Match',
       })
       return res.end()
     }
+    if (samples && req.method === 'GET' && url.pathname === path + '/samples') {
+      return samples.serve(file.replaceAll('\\', '/'), res, url.searchParams)
+    }
+    if (schemaFile && req.method === 'GET' && url.pathname === path + '/props') {
+      return serveProps(res, schemaFile, url.searchParams, readProps)
+    }
     if (req.url === path + '/events' && req.method === 'GET') {
-      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
+      startStream(res)
       res.write(event())
       clients.add(res)
       res.on('close', () => clients.delete(res))
@@ -184,7 +213,10 @@ export async function startSession(
       let report
       try {
         if (!sentJson(req)) return unsupported()
-        report = parseErrorReport(await readJson(req), session.variants)
+        const input = await readJson(req)
+        // The file may have changed while this frame's report was in flight.
+        if (isObject(input) && input.round !== undefined && input.round !== session.round) return json(200, { ok: true })
+        report = parseErrorReport(input, session.variants)
       } catch (error) {
         return invalid(error)
       }
@@ -199,16 +231,23 @@ export async function startSession(
       if (req.method === 'POST') {
         try {
           if (!sentJson(req)) return unsupported()
-          session.choice = parseChoice(await readJson(req), session.variants, session.states)
+          const input = await readJson(req)
+          if (isObject(input) && input.round !== undefined && input.round !== session.round)
+            return json(409, { error: 'The comparison changed. Review the current options before answering.' })
+          if (session.choice) return json(409, { error: 'This comparison already has an answer.' })
+          session.choice = parseChoice(input, session.variants, session.states)
         } catch (error) {
           return invalid(error)
         }
         notify()
         const choice = session.choice
         // Listeners may end the process, so they run once the answer has reached the page.
-        res.once('finish', () => {
+        const deliver = () => {
           for (const listener of choiceListeners) listener(choice)
-        })
+        }
+        res.once('finish', deliver)
+        // A closed tab can abort the response after its answer was committed.
+        res.once('close', () => { if (!res.writableFinished) deliver() })
         return json(200, session)
       }
       if (req.method !== 'GET') return json(405, { error: 'Use GET or POST.' })
@@ -238,6 +277,10 @@ export async function startSession(
     if (!sentJson(req)) return unsupported()
     try {
       const patch = await readPatch(req)
+      const expected = req.headers['if-match']
+      if (expected !== undefined && expected !== '"' + session.revision + '"') {
+        return json(412, { ...session, error: 'Preview changed while saving. Review your draft and apply again.' })
+      }
       if (patch.unsetProps?.length) {
         const nextProps = { ...session.props }
         for (const key of patch.unsetProps) delete nextProps[key]
@@ -247,29 +290,38 @@ export async function startSession(
       if (patch.export) session.export = patch.export
       if (patch.stage) session.stage = { ...session.stage, ...patch.stage }
       if ('question' in patch) session.question = patch.question ?? null
-      if ('question' in patch || 'choice' in patch) session.choice = null
-      if ('question' in patch) reported = new Set()
+      if ('question' in patch || 'choice' in patch) newRound()
       notify()
       json(200, session)
     } catch (error) {
       invalid(error)
     }
   })
+  const readProps = createPropReader()
+  let schemaFile: string | undefined
+  let samples: ProjectSamples | undefined
   let apiUrl = ''
+  function newRound() {
+    session.round++
+    session.choice = null
+    reported.clear()
+  }
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   apiUrl = 'http://127.0.0.1:' + (server.address() as AddressInfo).port + path
   return {
     id,
     apiUrl,
-    attach(previewUrl: string) {
+    attach(previewUrl: string, componentFile?: string, fixtures?: ProjectSamples) {
+      samples = fixtures
+      if (samples) server.once('close', samples.watch())
+      schemaFile = componentFile
       session.previewUrl = previewUrl
     },
     /** The compared file changed: show its variants and start a new round. */
     revise(variants: Variant[]) {
       session.variants = variants
-      session.choice = null
-      reported = new Set()
+      newRound()
       notify()
     },
     onChoice(listener: (choice: Choice) => void) {

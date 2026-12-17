@@ -38,6 +38,7 @@ type Pending = { resolve: (value: any) => void; reject: (error: Error) => void }
 class Browser {
   private next = 1
   private pending = new Map<number, Pending>()
+  private failure?: Error
   private events = new Set<(message: any) => void>()
   // The pieces of a message whose ending NUL hasn't arrived yet: a picture comes in many chunks.
   private partial: string[] = []
@@ -45,19 +46,35 @@ class Browser {
 
   constructor(private child: ChildProcess, private profile: string) {
     const input = child.stdio[4] as Readable
+    const output = child.stdio[3] as Writable
+    input.on('error', error => this.fail(error))
+    output.on('error', error => this.fail(error))
+    input.once('end', () => this.fail(new Error('The browser closed its connection.')))
     input.setEncoding('utf8')
     input.on('data', (chunk: string) => {
       if (!chunk.includes('\0')) return this.partial.push(chunk)
       const parts = (this.partial.join('') + chunk).split('\0')
       this.partial = [parts.pop()!]
-      for (const part of parts) this.receive(JSON.parse(part))
+      try {
+        for (const part of parts) this.receive(JSON.parse(part))
+      } catch {
+        this.fail(new Error('Invalid response from the browser.'))
+      }
     })
     this.closed = new Promise((resolve) => child.once('exit', () => resolve()))
     this.closed.then(() => {
-      for (const { reject } of this.pending.values()) reject(new Error('The browser closed.'))
-      this.pending.clear()
+      this.fail(new Error('The browser closed.'))
       rm(this.profile, { recursive: true, force: true }).catch(() => {})
     })
+  }
+
+  private fail(error: Error) {
+    if (this.failure) return
+    this.failure = error
+    for (const { reject } of this.pending.values()) reject(error)
+    this.pending.clear()
+    for (const listener of this.events) listener(null)
+    this.close()
   }
 
   private receive(message: any) {
@@ -69,29 +86,33 @@ class Browser {
   }
 
   send(method: string, params: object = {}, sessionId?: string): Promise<any> {
+    if (this.failure) return Promise.reject(this.failure)
     const id = this.next++
+    const timer = setTimeout(() => this.fail(new Error('Browser timed out on ' + method + '.')), renderTimeout + 10000)
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject })
       ;(this.child.stdio[3] as Writable).write(JSON.stringify({ id, method, params, sessionId }) + '\0')
-    })
+    }).finally(() => clearTimeout(timer))
   }
 
   /** Resolves with the first event named `method` on the session. */
   waitFor(method: string, sessionId: string, timeout: number): Promise<any> {
+    if (this.failure) return Promise.reject(this.failure)
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => (this.events.delete(listener), reject(new Error('Timed out waiting for ' + method + '.'))), timeout)
       const listener = (message: any) => {
-        if (message.method !== method || message.sessionId !== sessionId) return
+        if (message && (message.method !== method || message.sessionId !== sessionId)) return
         clearTimeout(timer)
         this.events.delete(listener)
-        resolve(message.params)
+        if (message) resolve(message.params)
+        else reject(this.failure)
       }
       this.events.add(listener)
     })
   }
 
   close() {
-    this.child.kill()
+    if (this.child.exitCode === null && !this.child.signalCode && !this.child.killed) this.child.kill()
   }
 }
 
@@ -106,6 +127,9 @@ async function launch(): Promise<Browser> {
   await new Promise<void>((resolve, reject) => {
     child.once('spawn', resolve)
     child.once('error', reject)
+  }).catch(async error => {
+    await rm(profile, { recursive: true, force: true }).catch(() => {})
+    throw error
   })
   return new Browser(child, profile)
 }
@@ -151,12 +175,25 @@ const renderTimeout = 20000
 const measure = `async (ids, timeout) => {
   const frameOf = (id) => document.querySelector('.cmp-board[data-id="' + CSS.escape(id) + '"] iframe')
   const ready = () => ids.every((id) => {
-    try { return frameOf(id)?.contentDocument?.getElementById('root')?.childElementCount > 0 } catch { return false }
+    const doc = frameOf(id)?.contentDocument
+    // Older live sessions have no commit signal. Keep supporting them when they have content.
+    return doc?.documentElement?.hasAttribute('data-show-element-rendered') || doc?.getElementById('root')?.hasChildNodes()
   })
-  // An option that renders nothing never gets content; after the timeout it is photographed as its empty frame.
   const until = Date.now() + timeout
-  while (!ready() && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 100))
-  await new Promise((resolve) => setTimeout(resolve, 600))
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+  while (!ready() && Date.now() < until) await delay(25)
+  if (!ready()) throw new Error('Some options did not finish rendering. Check the live comparison.')
+  // Let the parent lay out reported sizes. Background tabs may suspend animation frames.
+  const paint = () => Promise.race([new Promise(resolve => requestAnimationFrame(resolve)), delay(80)])
+  await paint()
+  const assets = ids.flatMap(id => {
+    const doc = frameOf(id).contentDocument
+    const animations = doc.getAnimations().filter(a => a.playState === 'running' && a.effect?.getComputedTiming().endTime <= 1000)
+    return [doc.fonts.ready, ...Array.from(doc.images, image => image.decode()), ...animations.map(a => a.finished)]
+  })
+  await Promise.race([Promise.allSettled(assets), delay(1500)])
+  await paint()
+  await paint()
   const clip = (id) => {
     const frame = frameOf(id)
     if (!frame) return null
@@ -207,14 +244,19 @@ async function capture(cdp: Browser, previewUrl: string, ids: string[], theme: '
   try {
     const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true })
     const send = (method: string, params?: object) => cdp.send(method, params, sessionId)
-    await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: pictureScale, mobile: false })
-    // In the chat's theme; the compare page and its options follow the system's by default.
-    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] })
-    await send('Page.enable')
-    const loaded = cdp.waitFor('Page.loadEventFired', sessionId, renderTimeout)
-    const { errorText } = await send('Page.navigate', { url: previewUrl })
-    if (errorText) throw new Error('Could not open the compare page: ' + errorText)
-    await loaded
+    await Promise.all([
+      send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: pictureScale, mobile: false }),
+      send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] }),
+      send('Page.enable'),
+    ])
+    await Promise.all([
+      // A stalled subresource can prevent load forever. The measurement script waits
+      // for each frame's React commit and gives images and fonts their own deadline.
+      cdp.waitFor('Page.domContentEventFired', sessionId, renderTimeout),
+      send('Page.navigate', { url: previewUrl }).then(({ errorText }) => {
+        if (errorText) throw new Error('Could not open the compare page: ' + errorText)
+      }),
+    ])
     const evaluated = await send('Runtime.evaluate', {
       expression: `(${measure})(${JSON.stringify(ids)}, ${renderTimeout})`,
       awaitPromise: true,

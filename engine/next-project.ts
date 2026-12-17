@@ -1,24 +1,46 @@
 // Project-level Next.js behaviour for the standalone preview server: env, next.config, PostCSS/Tailwind,
 // static image imports and the fonts a root layout applies.
 import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { readFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createJiti } from 'jiti'
+import { register } from 'tsx/cjs/api'
 import { tsImport } from 'tsx/esm/api'
 import { loadEnv, transformWithEsbuild, type Plugin, type ViteDevServer } from 'vite'
+import { backgroundTailwind } from './tailwind-worker'
 import { fontModuleCode } from './next-shims'
 import { fontDeclarations } from './next-transforms'
 import { cleanId, configExtensions, findFirst, hasDep, importFrom, nextRootFiles, readPackageJson, resolveFromProject } from './project'
 
 async function importTypeScriptConfig(file: string) {
   try {
+    // A scoped tsImport cannot intercept createRequire() inside a CommonJS
+    // config. Install the resolver for the synchronous evaluation only, so
+    // workspace helpers work without running the config's side effects twice.
+    if (basename(file) === 'next.config.ts' && readPackageJson(dirname(file))?.type !== 'module' &&
+        (await readFile(file, 'utf8')).includes('createRequire')) {
+      const unregister = register()
+      try {
+        return createRequire(file)(file)
+      } finally {
+        unregister()
+      }
+    }
     return await tsImport(pathToFileURL(file).href, import.meta.url)
   } catch (error) {
     // Retry missing imports with jiti's resolver for extensionless TypeScript workspace subpaths.
     const code = (error as NodeJS.ErrnoException)?.code
-    if (basename(file) !== 'next.config.ts' || (code !== 'ERR_MODULE_NOT_FOUND' && code !== 'MODULE_NOT_FOUND')) throw error
-    return createJiti(file, { tryNative: false }).import(file)
+    if (basename(file) !== 'next.config.ts' || !['ERR_MODULE_NOT_FOUND', 'MODULE_NOT_FOUND', 'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX'].includes(code ?? '')) throw error
+    // Native createRequire() inside the config bypasses jiti. Give those calls TS resolution
+    // for the retry, including helpers with syntax Node's strip-only mode can't handle.
+    const unregister = register()
+    try {
+      return await withTimeout(createJiti(file, { tryNative: false }).import(file), 10000, 'Retrying next.config')
+    } finally {
+      unregister()
+    }
   }
 }
 
@@ -54,7 +76,8 @@ async function loadNextConfig(root: string): Promise<NextConfigSubset | null> {
   try {
     let config = await withTimeout(importConfig(file), 10000, 'Loading next.config')
     if (typeof config === 'function') {
-      config = await config('phase-development-server', { defaultConfig: {} })
+      const pending = config('phase-development-server', { defaultConfig: {} })
+      config = await withTimeout(Promise.resolve(pending), 10000, 'Evaluating next.config')
     }
     return config && typeof config === 'object' ? (config as NextConfigSubset) : null
   } catch (error) {
@@ -91,7 +114,7 @@ async function importDefault(from: string, name: string) {
  * Builds the project's PostCSS plugins with Tailwind's scan base pinned to the project root.
  * Tailwind v4 otherwise scans process.cwd(), which is wherever the CLI was started.
  */
-export async function loadPostcssPlugins(root: string, file = findFirst(root, postcssConfigFiles)): Promise<unknown[] | null> {
+export async function loadPostcssPlugins(root: string, file = findFirst(root, postcssConfigFiles), onClose?: (close: () => void) => void): Promise<unknown[] | null> {
   if (!file) return null
   let config: unknown
   if (file.endsWith('.json') || file.endsWith('.postcssrc')) {
@@ -102,16 +125,23 @@ export async function loadPostcssPlugins(root: string, file = findFirst(root, po
   }
   const plugins = (config as { plugins?: unknown } | null)?.plugins
   if (!plugins) return []
+  const list: unknown[] = []
   const instantiate = async (name: string, options: unknown) => {
     if (options === false) return null
-    const factory = await importDefault(file, name)
     let opts = options === true || options === undefined || options === null ? {} : options
     if (name === '@tailwindcss/postcss' && typeof opts === 'object' && !('base' in (opts as object))) {
       opts = { base: root, ...(opts as object) }
     }
+    if (onClose && name === 'tailwindcss' && !list.length && typeof opts === 'object' && !Object.keys(opts as object).length) {
+      const background = backgroundTailwind(file)
+      if (background) {
+        onClose(background.close)
+        return background.transform
+      }
+    }
+    const factory = await importDefault(file, name)
     return typeof factory === 'function' ? (factory as (options: unknown) => unknown)(opts) : factory
   }
-  const list: unknown[] = []
   if (Array.isArray(plugins)) {
     for (const item of plugins) {
       if (typeof item === 'string') list.push(await instantiate(item, {}))
@@ -195,15 +225,41 @@ export function nextProjectPlugins(): Plugin[] {
   let tailwindLoader: Loader | null = null
   let svgr: ((code: string, file: string) => Promise<string>) | null = null
 
+  let closeWorker: (() => void) | undefined
+  let sessionFallback = false
   const configPlugin: Plugin = {
+    closeBundle() { closeWorker?.() },
     name: 'show-element:next-config',
+    configureServer(server) {
+      // A project's own NextAuth v4 SessionProvider fetches this route on mount.
+      // Its client expects an empty object for a signed-out session.
+      try {
+        const pkg = readPackageJson(dirname(resolveFromProject(root, 'next-auth')))
+        if (pkg?.name !== 'next-auth' || !pkg.version?.startsWith('4.')) return
+      } catch {
+        return
+      }
+      sessionFallback = true
+      server.middlewares.use((req, res, next) => {
+        if (req.method !== 'GET' || req.url?.split('?')[0] !== '/api/auth/session') return next()
+        res.writeHead(200, {
+          'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Element-Session-Fallback': '1',
+        })
+        res.end('{}')
+      })
+    },
+    transformIndexHtml(html) {
+      if (sessionFallback && html.includes('data-element-preview')) {
+        return [{ tag: 'meta', attrs: { name: 'element-session-fallback', content: '/api/auth/session' } }]
+      }
+    },
     async config(config) {
       root = resolve(config.root ?? process.cwd())
       const postcssConfig = findFirst(root, postcssConfigFiles)
       const loadPostcss = async () => {
         if (config.css?.postcss !== undefined) return undefined
         try {
-          const plugins = await loadPostcssPlugins(root, postcssConfig)
+          const plugins = await loadPostcssPlugins(root, postcssConfig, close => { closeWorker = close })
           return plugins ? { postcss: { plugins } } : undefined
         } catch (error) {
           console.warn('element: could not load the PostCSS config (' + ((error as Error).message ?? error) + '). Falling back to Vite’s loader.')

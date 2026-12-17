@@ -1,5 +1,11 @@
+import { refreshSamples } from '../props/samples'
+import { createEmptyPreview } from '../empty-preview'
+import { createLoadNotice } from '../preview-load'
+import { replyToToolPreview, setToolPreview } from '../tool-preview'
 import type { Stage } from '../../../engine/stage'
 import type { Variant, VariantError, Viewing } from '../../../engine/variants'
+import type { ShellConfig } from '../../../engine/shell'
+import { hasAuthMocks, hidePreviousRole, pauseFrameMedia, publishFrameAuth, revealCurrentRole } from '../auth'
 import { h, still, typingIn } from '../dom'
 import type { Props, ShellState } from '../state'
 
@@ -28,7 +34,11 @@ export interface Board {
   element: HTMLElement
   frame: HTMLIFrameElement
   label: HTMLElement
+  notice: ReturnType<typeof createLoadNotice>
+  empty: ReturnType<typeof createEmptyPreview>
   ready: boolean
+  auto?: string
+  samples?: { name: string | null; props: Props; revision: number }
   /** What the frame's error panel shows, or null while the variant renders. */
   error: VariantError | null
   contentHeight: number
@@ -43,16 +53,30 @@ type Settings = { state: ShellState; stage: Stage; theme: string }
 /**
  * The variants as artboards on a pannable, zoomable canvas (the overview), and Try: one variant live in
  * the window at real size. Switching variants in Try is instant and in place, so differences stand out.
- * `changed` runs after Try opens, closes or switches, and after the boards change. `failed` runs when a
+ * `changed` runs after Try opens, closes or switches. `failed` runs when a
  * frame reports an error, and when it renders again after one.
  */
-export function createCanvas(src: string, canvas: HTMLElement, slot: HTMLElement, changed: () => void, failed: (board: Board) => void) {
+export function createCanvas(config: ShellConfig, canvas: HTMLElement, slot: HTMLElement, changed: (id: string | null, animate: boolean) => void, failed: (board: Board) => void, sessions: (names: unknown) => void) {
   const world = canvas.querySelector<HTMLElement>('.cmp-world')!
   const boards = new Map<string, Board>()
   const camera = { x: 0, y: 0, k: 0.5 }
   let last: Settings | null = null
   let scheme = ''
   let trying: string | null = null
+  let zoom: Animation | undefined
+  let previousVariant: string | null = null
+  // Reload the visible variant first when an auth change invalidates every
+  // frame. Give it a chance to paint before rebuilding the hidden module graphs.
+  const deferred = new Set<Board>()
+  let fallback: number | undefined
+  function flushDeferred() {
+    clearTimeout(fallback)
+    for (const board of deferred) {
+      deferred.delete(board)
+      if (boards.get(board.variant.id) === board) send(board)
+    }
+  }
+
   let device: Device = 'desktop'
   // The selected state's props, over every variant's own, when each variant renders in each state.
   let stateProps: Props = {}
@@ -61,6 +85,9 @@ export function createCanvas(src: string, canvas: HTMLElement, slot: HTMLElement
   let moved = false
   // World units above each row of artboards for their labels, enough at the overview's zoom.
   let labelRoom = LABEL_PX
+  let worldWidth = 0
+  let worldHeight = 0
+  let scheduledLayout = 0
 
   function apply() {
     if (!trying) bound()
@@ -72,9 +99,8 @@ export function createCanvas(src: string, canvas: HTMLElement, slot: HTMLElement
 
   /** The artboards' extent in world units (labels included), the room for them on screen, and the zoom that fits one in the other. */
   function extent() {
-    const list = [...boards.values()]
-    const width = list.length ? Math.max(...list.map((board) => board.x + board.width)) : 0
-    const height = list.length ? Math.max(...list.map((board) => board.y + board.height)) + labelRoom : 0
+    const width = worldWidth
+    const height = worldHeight
     const room = roomOnScreen()
     const fit = width ? Math.min(MAX_ZOOM, room.width / width, room.height / height) : MAX_ZOOM
     return { width, height, room, fit }
@@ -82,7 +108,8 @@ export function createCanvas(src: string, canvas: HTMLElement, slot: HTMLElement
 
   /** The screen pixels the artboards get in the overview: clear of the header and the reply. */
   function roomOnScreen() {
-    return { width: Math.max(1, canvas.clientWidth - SIDE * 2), height: Math.max(1, canvas.clientHeight - TOP - BOTTOM) }
+    const bottom = canvas.clientWidth <= 760 ? BOTTOM + 44 : BOTTOM
+    return { width: Math.max(1, canvas.clientWidth - SIDE * 2), height: Math.max(1, canvas.clientHeight - TOP - bottom) }
   }
 
   /**
@@ -111,6 +138,10 @@ export function createCanvas(src: string, canvas: HTMLElement, slot: HTMLElement
    * content. They wrap into the grid that shows them largest in the window, reading left to right.
    */
   function layout() {
+    if (scheduledLayout) cancelAnimationFrame(scheduledLayout)
+    scheduledLayout = 0
+    if (trying) return place()
+    worldWidth = worldHeight = 0
     const page = last?.stage.layout === 'full'
     const list = [...boards.values()]
     if (!list.length) return place()
@@ -124,14 +155,22 @@ export function createCanvas(src: string, canvas: HTMLElement, slot: HTMLElement
     let best = { columns: list.length, k: 0 }
     // From one row down: fewer columns only when they're clearly bigger.
     for (let columns = list.length; columns >= 1; columns--) {
-      const rows = rowsOf(columns)
-      const width = Math.max(...rows.map((row) => row.reduce((sum, board) => sum + board.width, 0) + (row.length - 1) * GAP))
-      const heights = rows.reduce((sum, row) => sum + Math.max(...row.map((board) => board.height)), 0) + (rows.length - 1) * GAP
+      const rowCount = Math.ceil(list.length / columns)
+      const width = columns * list[0].width + (columns - 1) * GAP
+      // Fewer columns cannot help once labels consume the entire vertical space.
+      if (rowCount * LABEL_PX >= room.height) break
+      let heights = (rowCount - 1) * GAP
+      for (let start = 0; start < list.length; start += columns) {
+        let tallest = 0
+        for (let i = start; i < Math.min(start + columns, list.length); i++) tallest = Math.max(tallest, list[i].height)
+        heights += tallest
+      }
       // Labels take fixed screen pixels per row, so only what's left scales.
-      const k = Math.min(MAX_ZOOM, room.width / width, (room.height - rows.length * LABEL_PX) / heights)
+      const k = Math.min(MAX_ZOOM, room.width / width, (room.height - rowCount * LABEL_PX) / heights)
       if (k > best.k * 1.05) best = { columns, k }
     }
     labelRoom = LABEL_PX / Math.max(best.k, 0.05)
+    worldWidth = best.columns * list[0].width + (best.columns - 1) * GAP
     let y = 0
     for (const row of rowsOf(best.columns)) {
       let x = 0
@@ -142,6 +181,7 @@ export function createCanvas(src: string, canvas: HTMLElement, slot: HTMLElement
       }
       y += Math.max(...row.map((board) => board.height)) + GAP + labelRoom
     }
+    worldHeight = y - GAP
     place()
   }
 
@@ -149,13 +189,16 @@ export function createCanvas(src: string, canvas: HTMLElement, slot: HTMLElement
   function place() {
     const box = slot.getBoundingClientRect()
     const origin = canvas.getBoundingClientRect()
+    const requested = device === 'desktop' ? box.width : deviceWidths[device]
+    const scale = trying && requested > box.width && box.width > 0 ? box.width / requested : 1
+    world.style.setProperty('--device-scale', String(scale))
     // In Try every variant takes the same size, so switching swaps them in place without a reflow.
     for (const [id, board] of boards) {
       const live = id === trying
       board.element.toggleAttribute('data-live', live)
       board.element.style.visibility = trying && !live ? 'hidden' : ''
       if (trying) {
-        const width = Math.min(box.width, deviceWidths[device])
+        const width = requested * scale
         Object.assign(board.element.style, {
           left: box.left - origin.left + (box.width - width) / 2 + 'px',
           top: box.top - origin.top + 'px',
@@ -177,21 +220,43 @@ export function createCanvas(src: string, canvas: HTMLElement, slot: HTMLElement
    */
   function open(id: string | null, animate = false) {
     const next = id && boards.has(id) ? id : null
-    // A switch lands at once: an animation still in flight jumps to its end, so clicks map to the page.
-    for (const board of boards.values()) for (const animation of board.element.getAnimations()) animation.finish()
-    const moving = (next && !trying ? next : !next ? trying : null) ?? null
-    const from = moving ? boards.get(moving)!.element.getBoundingClientRect() : null
+    if (next === trying) return
+    zoom?.cancel()
+    if (trying) pauseFrameMedia(boards.get(trying)?.frame)
+    if (next && !trying) {
+      for (const [id, board] of boards) if (next !== id) pauseFrameMedia(board.frame)
+    }
+    const target = next ? boards.get(next) : undefined
+    if (target && deferred.delete(target)) send(target)
+    if (!next && deferred.size) flushDeferred()
+    if (trying && next) {
+      // Try already sized every frame. Only the outgoing and incoming boards change.
+      const previous = boards.get(trying)!.element
+      const incoming = boards.get(next)!.element
+      previous.removeAttribute('data-live')
+      previous.style.visibility = 'hidden'
+      incoming.setAttribute('data-live', '')
+      incoming.style.visibility = ''
+      previousVariant = trying
+      trying = next
+      changed(next, animate)
+      return
+    }
+    const moving = next ?? trying
+    const from = animate && moving ? boards.get(moving)?.element.getBoundingClientRect() : null
     trying = next
     canvas.toggleAttribute('data-try', trying !== null)
     canvas.closest('#compare')!.toggleAttribute('data-try', trying !== null)
-    if (!trying) moved = false
-    place()
+    previousVariant = null
+    // The overview camera is independent of Try. Preserve the exact position on return.
+    if (!trying) layout()
+    else place()
     if (animate && moving && from && !still.matches) {
       const element = boards.get(moving)!.element
       const to = element.getBoundingClientRect()
       // The translation is in the board's own units, which the overview's zoom scales.
       const k = trying ? 1 : camera.k
-      element.animate(
+      zoom = element.animate(
         [
           { transformOrigin: '0 0', transform: `translate(${(from.left - to.left) / k}px, ${(from.top - to.top) / k}px) scale(${from.width / to.width})` },
           { transformOrigin: '0 0', transform: 'none' },
@@ -199,16 +264,35 @@ export function createCanvas(src: string, canvas: HTMLElement, slot: HTMLElement
         { duration: trying ? 260 : 200, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
       )
     }
-    changed()
+    changed(trying, false)
+  }
+
+  // Each export owns its own generated defaults. Never write these to
+  // shared session props or advance a sibling's render revision.
+  function updateDefaults(board: Board) {
+    const name = board.variant.export ?? board.auto ?? null
+    const previous = board.samples
+    const props = refreshSamples(config, name, {}, new Map(), true).props
+    if (previous?.name === name && JSON.stringify(previous.props) === JSON.stringify(props)) return false
+    board.samples = { name, props, revision: (previous?.revision ?? 0) + 1 }
+    return true
+  }
+  function revisionOf(board: Board, state: ShellState) {
+    return state.revision + switches + (board.samples?.revision ?? 0)
   }
 
   function send(board: Board) {
-    if (!board.ready || !last || last.state.revision < 0) return
+    if (!last || last.state.revision < 0) return
     const { state, stage, theme } = last
-    const props = { ...state.props, ...board.variant.props, ...stateProps }
-    const revision = state.revision + switches
+    if (deferred.has(board)) return
+    if (config.mocksFile) publishFrameAuth(board.frame, state.revision, stage.auth)
+    if (!board.ready) return
+    if (config.autoFill && board.samples?.name !== (board.variant.export ?? board.auto ?? null)) updateDefaults(board)
+    const props = { ...board.samples?.props, ...state.props, ...board.variant.props, ...stateProps }
+    setToolPreview(board.frame, props.$showElementMcp, theme)
+    const revision = revisionOf(board, state)
     board.frame.contentWindow!.postMessage(
-      { type: 'show-element:render', state: { ...state, stage, export: board.variant.export, props, revision }, theme },
+      { type: 'show-element:render', state: { resetKey: state.resetKey, stage, export: board.variant.export, props, revision }, theme },
       location.origin,
     )
   }
@@ -217,19 +301,48 @@ export function createCanvas(src: string, canvas: HTMLElement, slot: HTMLElement
     if (event.origin !== location.origin) return
     const board = [...boards.values()].find((candidate) => candidate.frame.contentWindow === event.source)
     if (!board) return
+    replyToToolPreview(board.frame, event)
     if (event.data?.type === 'show-element:ready') {
+      board.auto = typeof event.data.auto === 'string' ? event.data.auto : undefined
+      sessions(event.data.authSessions)
+      if (!board.frame.inert) board.notice.clear()
       board.ready = true
+      board.frame.contentDocument?.addEventListener('play', event => {
+        const media = event.target as HTMLMediaElement | null
+        if (trying && board.variant.id !== trying && media?.matches?.('audio,video')) media.pause()
+      }, true)
       // Shortcuts work while a live variant has focus, except when typing into it.
       board.frame.contentWindow!.addEventListener('keydown', (key: KeyboardEvent) => {
-        if (!typingIn(key.target)) document.dispatchEvent(new KeyboardEvent('keydown', key))
+        const target = key.composedPath()[0] as HTMLElement
+        if (Reflect.get(key, Symbol.for('show-element.shortcut')) || key.defaultPrevented || key.isComposing || typingIn(target)) return
+        // Native arrow handling runs after keydown. Such controls can consume
+        // a key without setting defaultPrevented first.
+        if (key.key.startsWith('Arrow') && target.closest?.(
+          'input, audio, video, [role=slider], [role=radio], [role=tab], [role=combobox], [role=menu], [role=listbox], [role=tree], [role=grid], [role=spinbutton]',
+        )) return
+        document.dispatchEvent(new KeyboardEvent('keydown', key))
       })
       send(board)
     } else if (event.data?.type === 'show-element:size' && typeof event.data.height === 'number') {
       if (board.contentHeight === event.data.height) return
       board.contentHeight = event.data.height
-      layout()
+      if (!trying && last?.stage.layout !== 'full' && !scheduledLayout) scheduledLayout = requestAnimationFrame(layout)
     } else if (event.data?.type === 'show-element:error') {
+      if (last && event.data.revision !== revisionOf(board, last.state)) return
+      if (hasAuthMocks() && last) {
+        if (!revealCurrentRole(board.frame, last.stage.auth)) return
+        if (deferred.size && board.variant.id === trying) {
+          // A rapid second change must not release the next batch early.
+          const batch = fallback
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (batch === fallback) flushDeferred()
+          }))
+        }
+      }
+      board.notice.clear()
       const error = event.data.error ?? null
+      if (error) board.empty.clear()
+      else board.empty.check(board.frame, event.data.revision)
       // Frames confirm a good render after every change; only the way back from an error is news.
       if (!error && !board.error) return
       board.error = error
@@ -239,23 +352,41 @@ export function createCanvas(src: string, canvas: HTMLElement, slot: HTMLElement
   })
 
   function create(variant: Variant): Board {
-    const frame = h('iframe', { title: 'Variant ' + variant.id, src })
+    const frame = h('iframe', { title: 'Variant ' + variant.id, src: config.frame })
     frame.style.colorScheme = scheme
     const label = h('div', { className: 'cmp-label' })
     // Over the frame in the overview, so a click opens the variant instead of reaching the component.
     const cover = h('div', { className: 'cmp-cover', title: 'Try ' + variant.id })
     const element = h('section', { className: 'cmp-board', data: { id: variant.id } }, label, frame, h('div', { className: 'cmp-overlay', aria: { hidden: 'true' } }), cover)
-    return { variant, element, frame, label, ready: false, error: null, contentHeight: 0, x: 0, y: 0, width: 0, height: 0 }
+    const notice = createLoadNotice(element, () => reloadBoard(board))
+    notice.watch(frame)
+    const board: Board = { variant, element, frame, label, notice, empty: createEmptyPreview(element), ready: false, error: null, contentHeight: 0, x: 0, y: 0, width: 0, height: 0 }
+    return board
+  }
+
+  function reloadBoard(board: Board) {
+    board.empty.clear()
+    deferred.delete(board)
+    const previous = board.frame
+    board.ready = false
+    board.frame = previous.cloneNode(false) as HTMLIFrameElement
+    delete board.frame.dataset.elementRetried
+    send(board)
+    board.notice.watch(board.frame)
+    previous.replaceWith(board.frame)
   }
 
   function sync(variants: Variant[]) {
-    const ids = variants.map((variant) => variant.id)
-    let structure = false
+    const ids = new Set(variants.map((variant) => variant.id))
+    const previous = [...boards.keys()]
+    const structure = previous.length !== variants.length || variants.some((variant, i) => previous[i] !== variant.id)
     for (const [id, board] of boards) {
-      if (ids.includes(id)) continue
+      if (ids.has(id)) continue
+      deferred.delete(board)
+      board.notice.clear()
+      board.empty.clear()
       board.element.remove()
       boards.delete(id)
-      structure = true
     }
     const ordered = new Map<string, Board>()
     for (const variant of variants) {
@@ -264,20 +395,15 @@ export function createCanvas(src: string, canvas: HTMLElement, slot: HTMLElement
         board = create(variant)
         // Appending never moves an existing frame, which would reload it.
         world.append(board.element)
-        structure = true
       }
-      const propsChanged = JSON.stringify(board.variant.props) !== JSON.stringify(variant.props)
       board.variant = variant
       ordered.set(variant.id, board)
-      if (propsChanged) send(board)
     }
+    if (previousVariant && !ids.has(previousVariant)) previousVariant = null
     boards.clear()
     for (const [id, board] of ordered) boards.set(id, board)
     if (trying && !boards.has(trying)) open(null)
-    if (structure) {
-      layout()
-      changed()
-    }
+    return structure
   }
 
   // The overview pans and zooms: drag or scroll to pan, pinch or ⌘/Ctrl-scroll to zoom at the pointer.
@@ -333,7 +459,11 @@ export function createCanvas(src: string, canvas: HTMLElement, slot: HTMLElement
     if (!drag.panned && drag.board) open(drag.board, true)
     drag = null
   })
-  canvas.addEventListener('pointercancel', () => (drag = null))
+  canvas.addEventListener('lostpointercapture', event => {
+    if (drag?.id !== event.pointerId) return
+    canvas.removeAttribute('data-panning')
+    drag = null
+  })
   new ResizeObserver(layout).observe(canvas)
   apply()
 
@@ -350,6 +480,10 @@ export function createCanvas(src: string, canvas: HTMLElement, slot: HTMLElement
       if (!trying || ids.length < 2) return
       open(ids[(ids.indexOf(trying) + by + ids.length) % ids.length])
     },
+    // Alternate two non-adjacent variants without visiting the ones between them.
+    alternate() {
+      if (trying && previousVariant) open(previousVariant)
+    },
     get device() {
       return device
     },
@@ -363,15 +497,52 @@ export function createCanvas(src: string, canvas: HTMLElement, slot: HTMLElement
       stateProps = props
       switches++
     },
+    updateSamples() {
+      for (const board of boards.values()) {
+        if (board.ready && updateDefaults(board)) send(board)
+        else if (!board.ready) board.samples = undefined
+      }
+    },
+    reloadMocks() {
+      clearTimeout(fallback)
+      deferred.clear()
+      for (const board of boards.values()) {
+        board.frame.inert = false
+        board.element.removeAttribute('aria-busy')
+        reloadBoard(board)
+      }
+    },
     setColorScheme(theme: string) {
       scheme = theme
       for (const board of boards.values()) board.frame.style.colorScheme = theme
     },
     render(state: ShellState, stage: Stage, theme: string) {
       const relayout = last?.stage.layout !== stage.layout
+      const previous = last?.state.variants
+      const changingRole = hasAuthMocks() && last && (last.stage.auth ?? 'auto') !== (stage.auth ?? 'auto')
       last = { state, stage, theme }
-      sync(state.variants ?? [])
-      if (relayout) layout()
+      const reordered = previous !== state.variants && sync(state.variants ?? [])
+      if (relayout || reordered) layout()
+      if (changingRole) {
+        clearTimeout(fallback)
+        deferred.clear()
+        for (const [id, board] of boards) {
+          if (board.frame.dataset.elementAuth === (stage.auth ?? 'auto')) {
+            if (board.ready && revealCurrentRole(board.frame, stage.auth)) board.notice.clear()
+            continue
+          }
+          board.empty.clear()
+          hidePreviousRole(board.frame, theme)
+          if (board.notice.visible) {
+            reloadBoard(board)
+            continue
+          }
+          board.notice.watch(board.frame)
+          if (trying && id !== trying && board.ready) deferred.add(board)
+        }
+        // A stalled import in the foreground must not block the other options.
+        if (deferred.size) fallback = window.setTimeout(flushDeferred, 900)
+      }
       for (const board of boards.values()) send(board)
     },
   }

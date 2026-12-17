@@ -42,6 +42,13 @@
   transition: box-shadow 160ms ease, opacity 200ms ease;
 }
 .cmp-board iframe { position: absolute; inset: 0; border-radius: inherit; pointer-events: none }
+.cmp-canvas[data-try] :is(.cmp-board iframe, .cmp-overlay) {
+  width: calc(100% / var(--device-scale));
+  height: calc(100% / var(--device-scale));
+  transform: scale(var(--device-scale));
+  transform-origin: top left;
+  border-radius: calc(10px / var(--device-scale));
+}
 .cmp-board[data-live] iframe { pointer-events: auto }
 .cmp-board[data-picked] { box-shadow: 0 0 0 calc(2px * var(--inv)) var(--accent), 0 calc(24px * var(--inv)) calc(60px * var(--inv)) #00000080 }
 .cmp-canvas[data-try] .cmp-board[data-picked] { box-shadow: 0 0 0 2px var(--accent) }
@@ -64,7 +71,7 @@ html:not([data-grid]) .cmp-overlay { display: none }
   pointer-events: none;
 }
 .cmp-label-row { display: flex; align-items: center; gap: 8px; min-width: 0 }
-.cmp-name { font-weight: 600; font-size: 15px; white-space: nowrap }
+.cmp-name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-size: 15px; white-space: nowrap }
 .cmp-badge { padding: 2px 8px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font-size: 11.5px; font-weight: 600; white-space: nowrap }
 .cmp-badge[data-error] { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--danger); font-weight: 500 }
 .cmp-caption {
@@ -84,7 +91,8 @@ html:not([data-grid]) .cmp-overlay { display: none }
 /* Segmented groups (the states, Try's tabs, the widths and the reply's options) and the plain buttons in them. */
 .cmp-states, .cmp-tabs, .cmp-device, .cmp-go-options { display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--track); box-shadow: inset 0 0 0 1px #ffffff10 }
 .cmp-states button, .cmp-back, .cmp-tab, .cmp-device button, .cmp-theme, .cmp-go-option { border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer }
-:is(.cmp-states, .cmp-device) button[aria-checked=true], .cmp-tab[aria-selected=true] { background: var(--thumb); color: var(--text); box-shadow: inset 0 1px 0 #ffffff1a, 0 1px 2px #00000059 }
+:is(.cmp-states, .cmp-device) button[aria-checked=true] { color: var(--text) }
+.cmp-thumb { background: var(--thumb); color: var(--text); box-shadow: inset 0 1px 0 #ffffff1a, 0 1px 2px #00000059 }
 
 /* The state every variant shows (--states over several exports): in the header, and in Try's bar. */
 .cmp-states { pointer-events: auto }
@@ -100,7 +108,7 @@ html:not([data-grid]) .cmp-overlay { display: none }
   right: 0;
   z-index: 3;
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(160px, 1fr);
   align-items: center;
   gap: 12px;
   height: var(--bar);
@@ -109,7 +117,7 @@ html:not([data-grid]) .cmp-overlay { display: none }
 .cmp-back { justify-self: start; height: 30px; padding: 0 10px; border-radius: 8px; font-weight: 500 }
 .cmp-tab { position: relative; min-width: 44px; height: 28px; padding: 0 12px; font-weight: 600 }
 .cmp-tab[data-picked]::after { content: ""; position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent) }
-.cmp-view { justify-self: end; display: flex; align-items: center; gap: 6px }
+.cmp-view { justify-self: end; display: flex; align-items: center; gap: 6px; padding: 2px }
 .cmp-device button, .cmp-theme { display: grid; place-items: center; width: 30px; height: 28px; padding: 0 }
 .cmp-theme { width: 32px; height: 32px; border-radius: 9px }
 .cmp-view svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round }
@@ -138,7 +146,7 @@ html:not([data-grid]) .cmp-overlay { display: none }
   width: auto;
   transform: none;
 }
-.cmp-go { display: flex; align-items: center; gap: 8px; padding-left: 10px; flex-shrink: 0 }
+.cmp-go { display: flex; align-items: center; gap: 8px; padding-left: 10px; flex-shrink: 0; min-width: 0; max-width: 62% }
 .cmp-go-label { color: var(--muted); white-space: nowrap }
 .cmp-go-option { min-width: 36px; height: 30px; padding: 0 10px; font-weight: 600 }
 .cmp-go-option[aria-checked=true] { background: var(--accent); color: var(--accent-ink) }
@@ -167,15 +175,15 @@ html:not([data-grid]) .cmp-overlay { display: none }
   cursor: pointer;
 }
 .cmp-submit:disabled { opacity: 0.3; cursor: default }
-.cmp-sent { margin: 0; padding: 0 10px; line-height: 36px }
+.cmp-sent { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; padding: 0 10px; line-height: 36px }
 .cmp-sent:empty { display: none }
 .cmp-sent::before { content: "✓"; margin-right: 8px; color: #6ee7a0 }
 .cmp-reply[data-sent] :is(.cmp-go, .cmp-comment, .cmp-submit) { display: none }
 
-.cmp-back, .cmp-tab, .cmp-states button, .cmp-device button, .cmp-theme, .cmp-go-option, .cmp-submit {
+.cmp-back, .cmp-tab .cmp-strip-label, .cmp-theme, .cmp-go-option, .cmp-submit {
   transition: transform 160ms var(--ease-out);
 }
-:is(.cmp-back, .cmp-tab, .cmp-states button, .cmp-device button, .cmp-theme, .cmp-go-option, .cmp-submit):active:not(:disabled) { transform: scale(0.97) }
+:is(.cmp-back, .cmp-theme, .cmp-go-option, .cmp-submit):active:not(:disabled) { transform: scale(0.97) }
 
 @media (hover: hover) and (pointer: fine) {
   :is(.cmp-states, .cmp-device) button[aria-checked=false]:hover, .cmp-theme:hover { color: var(--text) }
@@ -183,7 +191,131 @@ html:not([data-grid]) .cmp-overlay { display: none }
   .cmp-back:hover, .cmp-tab[aria-selected=false]:hover { color: var(--text) }
   .cmp-go-option[aria-checked=false]:not(:disabled):hover { color: var(--text) }
 }
+/* Keep long names and state lists within the pane, including when docked in a terminal. */
+.cmp-tabs, .cmp-go-options, .cmp-states, .cmp-view {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.cmp-tabs { justify-self: safe center; user-select: none; -webkit-user-select: none }
+.cmp-tabs, .cmp-states, .cmp-device, .cmp-go-options {
+  isolation: isolate;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: 14px;
+}
+:is(.cmp-tabs, .cmp-states, .cmp-go-options):is([data-before], [data-after]) {
+  mask-image: linear-gradient(to right, transparent, black var(--fade-start, 0px), black calc(100% - var(--fade-end, 0px)), transparent);
+}
+[data-before] { --fade-start: 16px }
+[data-after] { --fade-end: 16px }
+:is(.cmp-states, .cmp-device) button { position: relative; transition: color 110ms ease-out }
+:is(.cmp-states, .cmp-device, .cmp-go-options) button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.cmp-states button { flex: none }
+.cmp-view { overflow: visible }
+@media (min-width: 1121px) {
+  .cmp-trybar:has(.cmp-states:not(:empty)) { grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(340px, 1fr) }
+}
+.cmp-view .cmp-states { min-width: 0; flex: 0 1 auto }
+.cmp-thumb { position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none }
+.cmp-tab { transition: color 110ms ease-out }
+.cmp-tab[aria-selected=true] { color: var(--text) }
+.cmp-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+/* Reserve the two faded edges when revealing a selection. */
+:is(.cmp-tabs, .cmp-go-options, .cmp-states) button { max-width: calc(100% - 28px) }
+.cmp-strip-label { display: block; overflow: hidden; text-overflow: ellipsis; pointer-events: none }
+.cmp-strip-label:has(> span) { display: flex }
+.cmp-strip-label > span { overflow: hidden; text-overflow: ellipsis }
+.cmp-strip-label > span:last-child { flex-shrink: 0; max-width: 100% }
+@media (prefers-reduced-motion: no-preference) {
+  .cmp-tab:active .cmp-strip-label { transform: scale(0.96); transition-duration: 65ms }
+}
+.cmp-tabs button, .cmp-go-option, .cmp-view > :not(.cmp-states) { flex: none; white-space: nowrap }
+.cmp-submit { max-width: 36%; overflow: hidden; text-overflow: ellipsis }
+.cmp-head .cmp-states { max-width: 50% }
 @media (max-width: 760px) {
-  .cmp-trybar { grid-template-columns: auto 1fr }
-  .cmp-view { display: none }
+  #compare { --bar: 92px; --reply: 112px }
+  .cmp-trybar {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: 40px 36px;
+    gap: 4px 8px;
+    padding-top: 8px;
+  }
+  .cmp-view { grid-area: 1 / 2 }
+  .cmp-tabs { grid-column: 1 / -1 }
+  .cmp-reply:not([data-sent]) { flex-wrap: wrap }
+  .cmp-go { flex-basis: 100%; max-width: 100%; padding-left: 4px }
+  .cmp-head { top: 16px; left: 16px; right: 16px; gap: 8px; flex-direction: column }
+  .cmp-head .cmp-states { max-width: 100% }
+  .cmp-question { font-size: 17px; max-height: 44px; overflow-y: auto; pointer-events: auto }
+}
+
+/* Give states their own space without ever scrolling the device controls out of reach. */
+@media (min-width: 761px) and (max-width: 1120px) {
+  #compare:has(.cmp-view .cmp-states:not(:empty)) { --bar: 92px }
+  .cmp-trybar:has(.cmp-states:not(:empty)) {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: 40px 36px;
+    gap: 4px 8px;
+    padding-top: 8px;
+  }
+  .cmp-trybar:has(.cmp-states:not(:empty)) .cmp-view { grid-area: 1 / 2 }
+  .cmp-trybar:has(.cmp-states:not(:empty)) .cmp-tabs { grid-column: 1 / -1 }
+}
+@media (max-width: 540px) {
+  .cmp-trybar:has(.cmp-states:not(:empty)) .cmp-back { font-size: 0; width: 32px; padding: 0 }
+  .cmp-trybar:has(.cmp-states:not(:empty)) .cmp-back span { font-size: 18px }
+  .cmp-view { gap: 4px }
+}
+
+.cmp-auth {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  color: var(--muted);
+  pointer-events: auto;
+}
+.cmp-head .cmp-auth { margin-left: auto; background: var(--track); flex: none }
+.cmp-auth svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round }
+.cmp-auth select { cursor: pointer; position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0 }
+.cmp-auth:focus-within { outline: 2px solid var(--accent) }
+.cmp-auth:hover, .cmp-auth:not([data-auth=auto]) { color: var(--text); background: var(--thumb) }
+.cmp-auth span { display: none }
+.cmp-auth:not([data-auth=auto]) {
+  display: flex;
+  width: auto;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 8px 10px;
+}
+.cmp-auth:not([data-auth=auto]) span {
+  display: block;
+  max-width: 92px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  font-weight: 500;
+}
+@media (min-width: 761px) {
+  .cmp-trybar:has(.cmp-auth):has(.cmp-states:empty) { grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr) }
+}
+@media (max-width: 760px) {
+  .cmp-head:has(.cmp-auth) { padding-right: 40px }
+  .cmp-head:has(.cmp-auth:not([data-auth=auto])) { padding-right: 132px }
+  .cmp-head .cmp-auth { position: absolute; top: 0; right: 0 }
+}
+@media (max-width: 540px) {
+  .cmp-view:has(.cmp-states:not(:empty)) .cmp-auth { width: 32px; padding: 0; justify-content: center }
+  .cmp-view:has(.cmp-states:not(:empty)) .cmp-auth span { display: none }
+}
+@media (max-width: 360px) {
+  .cmp-view .cmp-auth:not([data-auth=auto]) span { max-width: 54px }
+}
+@media (max-width: 430px) {
+  .cmp-trybar:has(.cmp-auth) .cmp-back { font-size: 0; width: 32px; padding: 0 }
+  .cmp-trybar:has(.cmp-auth) .cmp-back span { font-size: 18px }
 }

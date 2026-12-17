@@ -174,6 +174,8 @@ test('previews TanStack route files as pages and gives components a router', { t
   // Without a value for the param, Element explains how to choose one.
   await sendJson(post.api, { unsetProps: ['postId'] })
   await frame.getByRole('heading', { name: 'Choose a value for postId' }).waitFor()
+  // Leave the old Vite client before removing its entry triggers a full reload.
+  await page.goto('about:blank')
   await post.stop()
 
   // A plain component that uses <Link> and router hooks gets a memory router at '/'.
@@ -184,6 +186,7 @@ test('previews TanStack route files as pages and gives components a router', { t
   assert.equal(await frame.getByRole('link', { name: 'Second' }).getAttribute('href'), '/posts/2')
   await frame.getByRole('link', { name: 'Second' }).click()
   await frame.locator('nav[data-path="/posts/2"]').waitFor()
+  await page.goto('about:blank')
   await nav.stop()
 
   // The layout route renders at its own URL.
@@ -192,6 +195,7 @@ test('previews TanStack route files as pages and gives components a router', { t
   await frame.getByTestId('posts-layout').waitFor()
   await frame.getByRole('link', { name: 'One' }).click()
   await frame.locator('h1[data-post="1"]').waitFor()
+  await page.goto('about:blank')
   await layout.stop()
   await app.close()
   assert.deepEqual((await readdir(project)).filter((name) => name.startsWith('element-preview-')), [])
@@ -271,4 +275,6 @@ test('standalone previews of TanStack Start files explain server functions', { t
   await page.goto(preview.url)
   const frame = frameOf(page)
   await frame.getByRole('heading', { name: 'A server function only runs on the server' }).waitFor()
+  await frame.getByText(/Attached previews call real server functions/).waitFor()
+  assert.match(await frame.locator('[data-show-element-error-message]').innerText(), /TanStack Start.*--server <dev-server-url>/)
 })

@@ -141,11 +141,13 @@ const startPrefix = '\0show-element-tanstack-start:'
 
 /** Browser stand-ins for @tanstack/react-start exports a component may call while it renders. */
 const startRuntime = `
-const browserOnly = 'This preview has no TanStack Start server. Preview the file itself (not a directory) while your dev server runs: Element then attaches to it and server functions run there.'
-function serverOnly(name) {
+// The render API includes the message but omits the panel hint.
+function serverOnly(name, message) {
   const title = name + ' only runs on the server'
-  const error = new Error(title)
-  error.showElement = { kind: 'server-only', title, hint: browserOnly }
+  const error = new Error(message ?? title)
+  error.showElement = { kind: 'server-only', title, hint: message
+    ? 'Attached previews call real server functions. Use a development environment with test data.'
+    : 'Keep server-only code out of the browser. Call it from a TanStack Start server function instead.' }
   return error
 }
 export function serverOnlyExport(name) {
@@ -160,7 +162,9 @@ function chain(finish) {
   })
   return builder
 }
-export const createServerFn = () => chain((key) => key === 'handler' ? async function serverFunctionStub() { throw serverOnly('A server function') } : undefined)
+export const createServerFn = () => chain((key) => key === 'handler' ? async function serverFunctionStub() {
+  throw serverOnly('A server function', 'Run your TanStack Start app locally, then preview the individual file with --server <dev-server-url>. Directory previews run standalone.')
+} : undefined)
 export const createMiddleware = () => chain(() => undefined)
 export const createCsrfMiddleware = createMiddleware
 export function createIsomorphicFn() {

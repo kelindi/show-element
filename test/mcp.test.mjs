@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -25,10 +26,11 @@ async function startComparison(t, args = []) {
 }
 
 /** Starts `show-element mcp` and returns `request(method, params)` and `call(tool, args)` over its stdio. */
-async function startMcp(t) {
+async function startMcp(t, browser) {
   // Playwright's Chromium when it's installed; otherwise Element finds the system's Chrome itself.
   const env = { ...process.env }
   if (existsSync(chromium.executablePath())) env.SHOW_ELEMENT_BROWSER = chromium.executablePath()
+  if (browser) env.SHOW_ELEMENT_BROWSER = browser
   const child = spawn(process.execPath, [cli, 'mcp'], { env, stdio: ['pipe', 'pipe', 'ignore'] })
   const exited = once(child, 'exit')
   t.after(async () => {
@@ -86,6 +88,7 @@ test('show-element mcp shows a comparison as pictures and records the pick', { t
   assert.deepEqual(shown.structuredContent, {
     api: run.api,
     previewUrl: run.url,
+    round: 0,
     question: 'Which button?',
     variants: [{ id: 'Solid', caption: 'Solid and full width: the loudest option.' }, { id: 'Outline', caption: 'Outlined, quieter.' }],
   })
@@ -112,6 +115,45 @@ test('show-element mcp shows a comparison as pictures and records the pick', { t
   const ended = await mcp.call('show_compare', { api: run.api })
   assert.equal(ended.isError, true)
   assert.match(ended.content[0].text, /has ended/)
+})
+
+test('committed null and text variants finish capture without waiting for an element', { timeout: 18000 }, async t => {
+  const project = await makeReactProject(t, 'element-empty-', 'empty-fixture', {
+    'Options.tsx': 'export const Empty = () => null; export const Plain = () => "Hello"',
+  })
+  const run = await startCli(t, project, ['compare', 'Options.tsx'], { withApi: true, stream: 'stderr' })
+  const mcp = await startMcp(t)
+  const result = await mcp.call('compare_pictures', { api: run.api })
+  assert.equal(result.isError, undefined, result.content[0].text)
+  assert.deepEqual(Object.keys(result.structuredContent.pictures), ['Empty', 'Plain'])
+})
+
+test('a stalled image cannot block comparison pictures', { timeout: 18000 }, async t => {
+  let requested = false
+  const images = createServer(() => { requested = true }) // Intentionally never respond.
+  images.listen(0, '127.0.0.1')
+  await once(images, 'listening')
+  t.after(() => {
+    images.close()
+    images.closeAllConnections()
+  })
+  const project = await makeReactProject(t, 'element-image-', 'image-fixture', {
+    'Options.tsx': 'export const Slow = () => <img width="40" height="40" src="http://127.0.0.1:' + images.address().port + '/slow.png"/>; export const Plain = () => <button>OK</button>',
+  })
+  const run = await startCli(t, project, ['compare', 'Options.tsx'], { withApi: true, stream: 'stderr' })
+  const mcp = await startMcp(t)
+  const result = await mcp.call('compare_pictures', { api: run.api })
+  assert.equal(requested, true)
+  assert.equal(result.isError, undefined, result.content[0].text)
+  assert.deepEqual(Object.keys(result.structuredContent.pictures), ['Slow', 'Plain'])
+})
+
+test('a browser that exits during capture leaves the MCP server responsive', { timeout: 30000 }, async t => {
+  // Node exits immediately on the unsupported Chrome switches.
+  const [run, mcp] = await Promise.all([startComparison(t), startMcp(t, process.execPath)])
+  const result = await mcp.call('compare_pictures', { api: run.api })
+  assert.equal(result.isError, true)
+  assert.deepEqual((await mcp.request('ping')).result, {})
 })
 
 test('show-element mcp only talks to local Element sessions', { timeout: 30000 }, async (t) => {
@@ -193,6 +235,14 @@ test('the options view shows an answer given on the live page without sending it
   const reopened = await openView(t, mcp, shown)
   await reopened.view.getByText('Answered: Go with Solid').waitFor()
   assert.deepEqual(reopened.messages, [])
+
+  await sendJson(run.api, { question: 'New round' })
+  const stale = await openView(t, mcp, shown)
+  await stale.view.getByRole('button', { name: /^Option Solid/ }).click()
+  await stale.view.getByRole('button', { name: 'Send' }).click()
+  await stale.view.getByText(/comparison changed/).waitFor()
+  assert.deepEqual(stale.messages, [])
+  assert.equal((await fetch(run.api + '/choice')).status, 204)
 })
 
 test('the options view follows the chat app\'s theme', { timeout: 90000 }, async (t) => {

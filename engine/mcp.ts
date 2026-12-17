@@ -81,6 +81,7 @@ export async function main(args: string[]) {
           structuredContent: {
             api,
             previewUrl: session.previewUrl,
+            round: session.round,
             question: session.question,
             variants: session.variants.map(({ id, caption }) => ({ id, caption })),
           },
@@ -110,13 +111,17 @@ export async function main(args: string[]) {
         description: 'Record the answer given in the options view on the compare session.',
         inputSchema: {
           type: 'object',
-          properties: { api: { type: 'string' }, go: { type: ['string', 'null'] }, comment: { type: 'string' } },
+          properties: { api: { type: 'string' }, go: { type: ['string', 'null'] }, comment: { type: 'string' }, round: { type: 'integer' } },
           required: ['api', 'go', 'comment'],
         },
         _meta: ui(['app']),
       },
-      async run({ api, go, comment }) {
-        const res = await reach(api + '/choice', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ go, comment }) })
+      async run({ api, go, comment, round }) {
+        const res = await reach(api + '/choice', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ go, comment, round }) })
+        if (res.status === 409) {
+          const { error } = await res.json()
+          return { content: [{ type: 'text', text: error }], structuredContent: { conflict: error } }
+        }
         if (!res.ok) throw new Error(((await res.json().catch(() => null)) as Json | null)?.error ?? 'The session answered ' + res.status + '.')
         return { content: [{ type: 'text', text: 'Recorded.' }] }
       },

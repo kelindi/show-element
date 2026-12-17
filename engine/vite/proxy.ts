@@ -3,6 +3,7 @@ import { createServer, request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { connect as netConnect, type AddressInfo, type Socket } from 'node:net'
 import { connect as tlsConnect } from 'node:tls'
+import type { Mocks } from '../mocks'
 import { framePage } from '../shell'
 
 /**
@@ -11,12 +12,13 @@ import { framePage } from '../shell'
  * every HTML request with their own server renderer, so Element serves its two pages here while the
  * modules, styles and server functions still come from the app's dev server, on the same origin.
  */
-export async function startPageProxy(target: URL, pages: Map<string, string>) {
+export async function startPageProxy(target: URL, pages: Map<string, string>, mocks?: Mocks) {
   const secure = target.protocol === 'https:'
   const hostname = target.hostname.replace(/^\[(.*)\]$/, '$1')
   const port = Number(target.port) || (secure ? 443 : 80)
   const sockets = new Set<Socket>()
   const server = createServer((req, res) => {
+    if (mocks?.(req, res)) return
     const page = pages.get(new URL(req.url ?? '/', 'http://localhost').pathname)
     if (page !== undefined && (req.method === 'GET' || req.method === 'HEAD')) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
@@ -64,6 +66,7 @@ export async function startPageProxy(target: URL, pages: Map<string, string>) {
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
+  if (mocks) server.once('close', mocks.watch())
   return {
     origin: 'http://127.0.0.1:' + (server.address() as AddressInfo).port,
     close() {

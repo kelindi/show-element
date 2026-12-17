@@ -21,6 +21,14 @@ const makeProject = (t) =>
     `,
     'src/Legacy.js': `export function Legacy({ label = 'From JS' }) { return <em data-testid="legacy">{label}</em> }`,
     'src/Throws.tsx': `export default function Throws() { throw new Error('Kaboom: the widget exploded') }`,
+    'src/HookError.tsx': `export default function HookError() {
+      if (sessionStorage.reloaded) return <p>Recovered</p>
+      const error = new TypeError("Cannot read properties of null (reading 'useMemo')")
+      error.stack = error.toString() + "\\n    at exports.useMemo (http://localhost/node_modules/.vite/deps/chunk.js:1:10)"
+      throw error
+    }`,
+    'src/NullProp.tsx': `export default function NullProp({data = null}) { return data.useMemo() }`,
+    'src/Lookup.tsx': `export default function Lookup({ id }) { const { provider } = {}[id]; return <p>{provider}</p> }`,
     'src/NeedsProps.tsx': `export default function NeedsProps({ user }: { user: { name: string } }) { return <p>{user.name}</p> }`,
     'src/NeedsContext.tsx': `
       import { createContext, useContext } from 'react'
@@ -147,6 +155,16 @@ test(
     }
     assert.equal((await (await fetch(server.api)).json()).props.name, 'Agent')
 
+    // Long strings get a larger control, but never replace a focused editor in mid-keystroke.
+    await sendJson(server.api, { props: { extra: 'short' } })
+    const extra = page.getByRole('textbox', { name: 'extra', exact: true })
+    await extra.fill('This string is long enough to become a textarea')
+    await sendJson(server.api, { props: { another: 'new field' } })
+    await page.getByRole('textbox', { name: 'another', exact: true }).waitFor()
+    assert.equal(await extra.evaluate(el => el === document.activeElement), true)
+    await extra.blur()
+    await page.locator('textarea[aria-label="extra"]').waitFor({ timeout: 5000 })
+
     // A .js component with JSX renders too.
     await page.goto(new URL('/__show_element__/?path=src/Legacy.js', server.url).href)
     assert.equal(await frame.getByTestId('legacy').textContent(), 'From JS')
@@ -196,6 +214,15 @@ test('error panels explain render, props, context, async, structured and load fa
   await alert.getByRole('button', { name: 'Set props' }).click()
   await page.locator('#pm-tab-props:not([hidden])').waitFor()
 
+  await open('NullProp.tsx')
+  assert.equal(await alert.getByRole('heading').textContent(), 'NullProp needs props to render')
+  await open('HookError.tsx')
+  await page.locator('iframe[data-element-retried]').waitFor({state:'attached'})
+  await alert.evaluate(() => { sessionStorage.reloaded = 'true' })
+  await alert.getByRole('button', { name: 'Reload preview' }).click()
+  await frame.getByText('Recovered').waitFor({ timeout: 5000 })
+  await open('Lookup.tsx')
+  assert.equal(await alert.getByRole('heading').textContent(), 'Lookup needs props to render')
   await open('NeedsContext.tsx')
   assert.equal(await alert.getByRole('heading').textContent(), 'NeedsContext needs a ThemeProvider around it')
   assert.match(await alert.textContent(), /element\.config\.tsx/)
@@ -226,11 +253,92 @@ test('a project without its dependencies installed gets a warning and the real l
   // Without the socket, Vite's error only reaches the panel by asking for the failed module again.
   const page = await newPage(t)
   await page.routeWebSocket(/.*/, (ws) => ws.close())
+  // Force the diagnostic fetch to finish after the frame's first render.
+  let delayed = false
+  await page.route('**/styles.scss*', async route => {
+    if (route.request().resourceType() === 'fetch') {
+      delayed = true
+      await new Promise(resolve => setTimeout(resolve, 90))
+    }
+    await route.continue()
+  })
   await page.goto(server.url)
   const alert = page.frameLocator('iframe[title="Component preview"]').getByRole('alert')
   assert.equal(await alert.getByRole('heading').textContent(), 'Couldn\u2019t load Styled.tsx')
   // The module that failed is the stylesheet the component imports.
   assert.equal(await alert.locator('.pe-where').textContent(), 'src/styles.scss')
+  assert.equal(delayed, true)
   await alert.getByText(/Preprocessor dependency "sass(-embedded)?" not found/).first().waitFor()
   await page.close()
+})
+
+test('Remount retries stalled and failed module imports, then keeps the fast React reset', { timeout: 30000 }, async t => {
+  const project = await makeReactProject(t, 'element-retry-', 'retry', {
+    'Retry.jsx': `import { useState } from 'react'
+      const attempt = Number(sessionStorage.getItem('attempt') || 0) + 1
+      sessionStorage.setItem('attempt', String(attempt))
+      if (attempt === 1) {
+        document.body.dataset.stuck = 'true'
+        await new Promise(() => {})
+      }
+      if (attempt === 2) throw new Error('Temporary module failure')
+      export default function Retry({label}) {
+        const [count,set] = useState(0)
+        return <button onClick={()=>set(count+1)}>{label} {attempt} {count}</button>
+      }`,
+  })
+  const { url } = await startCli(t, project, ['Retry.jsx', '--port', String(await freePort()), '--props', '{"label":"Kept"}'])
+  const page = await newPage(t)
+  page.setDefaultTimeout(5000)
+  await page.goto(url, { waitUntil: 'commit' })
+  const frame = page.frameLocator('iframe[title="Component preview"]')
+  await frame.locator('body[data-stuck]').waitFor({ state: 'attached' })
+  await page.keyboard.press('r')
+  await frame.getByText(/Temporary module failure/).first().waitFor()
+  await page.getByRole('button', { name: 'Element controls', exact: true }).click()
+  const remount = page.getByRole('button', { name: 'Remount', exact: true })
+  await remount.click()
+  const initial = frame.getByRole('button', { name: 'Kept 3 0' })
+  await initial.click()
+  await frame.getByRole('button', { name: 'Kept 3 1' }).waitFor()
+  await remount.click()
+  await initial.waitFor()
+})
+
+test('a Vite graph replacement during import never mounts the discarded preview', { timeout:30000 }, async t => {
+  const app = await makeReactProject(t, 'element-replace-', 'replace', {
+    'Demo.jsx': `
+      const stale = !sessionStorage.nextGraph
+      if (stale) {
+        await new Promise(resolve => {
+          import.meta.hot.on('vite:beforeFullReload', () => {
+            sessionStorage.nextGraph = 'yes'
+            resolve()
+          })
+          parent.postMessage('import waiting', location.origin)
+        })
+      }
+      export default function Demo() {
+        if (stale) sessionStorage.mountedStale = 'yes'
+        return <span>{stale ? 'Old' : 'Current'}</span>
+      }
+    `,
+  })
+  const {url} = await startCli(t,app,['Demo.jsx'])
+  const page = await newPage(t)
+  let socket
+  await page.routeWebSocket(/.*/, ws => {
+    socket = ws
+    ws.send(JSON.stringify({type:'connected'}))
+  })
+  await page.addInitScript(() => {
+    if (parent === window) addEventListener('message', event => {
+      if (event.data === 'import waiting') window.waiting = true
+    })
+  })
+  await page.goto(url)
+  await page.waitForFunction(() => window.waiting, null, { timeout:6000 })
+  socket.send(JSON.stringify({type:'full-reload', path:'*'}))
+  await page.frameLocator('iframe').getByText('Current').waitFor({timeout:6000})
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('mountedStale')),null)
 })

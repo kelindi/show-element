@@ -85,7 +85,8 @@ export function seg<T>(label: string, options: Option<T>[], get: () => T, set: (
   return {
     element,
     sync() {
-      const index = options.findIndex((option) => option.value === get())
+      const value = get()
+      const index = options.findIndex((option) => option.value === value)
       for (const [i, radio] of radios.entries()) radio.checked = i === index
       element.toggleAttribute('data-none', index < 0)
       if (index >= 0) element.style.setProperty('--i', String(index))
@@ -112,24 +113,52 @@ export function action(text: string, onclick: (event: MouseEvent) => void, class
 
 // ───── Floating layers: the menu and the colour field open over the panel, so nothing in it moves ─────
 
-let floating: { layer: HTMLElement; anchor: HTMLElement } | null = null
+let floating: { layer: HTMLElement; anchor: HTMLElement; gap: number; offset: number } | null = null
 
 export const floatingFrom = (anchor: HTMLElement) => floating?.anchor === anchor
 
 /** Opens `layer` under `anchor` (above it when there is no room), growing from the anchor. One layer is open at a time. */
 export function float(layer: HTMLElement, anchor: HTMLElement, { gap = 4, left = anchor.getBoundingClientRect().left, instant = false } = {}) {
   dismiss()
-  floating = { layer, anchor }
+  floating = { layer, anchor, gap, offset: left - anchor.getBoundingClientRect().left }
   anchor.setAttribute('aria-expanded', 'true')
   layer.toggleAttribute('data-instant', instant)
   layer.showPopover()
+  placeFloat()
+}
+
+function placeFloat() {
+  if (!floating) return
+  const { layer, anchor, gap, offset } = floating
   const box = anchor.getBoundingClientRect()
-  const x = clamp(left, 8, Math.max(8, innerWidth - layer.offsetWidth - 8))
-  const up = box.bottom + gap + layer.offsetHeight > innerHeight - 8
+  const menu = layer.id === 'pm-menu'
+  if (menu) {
+    layer.style.maxHeight = ''
+    layer.style.minWidth = Math.min(innerWidth - 16, Math.max(120, anchor.offsetWidth)) + 'px'
+  }
+  const above = box.top - gap - 8
+  const below = innerHeight - box.bottom - gap - 8
+  const up = layer.offsetHeight > below && above > below
+  if (menu) layer.style.maxHeight = Math.max(0, up ? above : below) + 'px'
+  const x = clamp(box.left + offset, 8, Math.max(8, innerWidth - layer.offsetWidth - 8))
   layer.style.left = x + 'px'
   layer.style.top = (up ? box.top - gap - layer.offsetHeight : box.bottom + gap) + 'px'
   layer.style.transformOrigin = `${Math.round(box.left + box.width / 2 - x)}px ${up ? '100%' : '0%'}`
 }
+
+// Follow the panel after docking or opening. Leave the focus ring inside the menu's padding.
+function reposition() {
+  placeFloat()
+  if (floating?.layer.id === 'pm-menu' && floating.layer.contains(document.activeElement)) {
+    document.activeElement?.scrollIntoView({ block: 'nearest' })
+  }
+}
+addEventListener('resize', () => {
+  if (floating) requestAnimationFrame(reposition)
+})
+document.addEventListener('transitionend', event => {
+  if (floating && event.propertyName === 'transform' && (event.target as Element).id === 'pm-panel') reposition()
+})
 
 /** Closes the open layer, if any; returns whether there was one. */
 export function dismiss(refocus = false) {
@@ -161,12 +190,28 @@ export function pick<T>(label: string, options: Option<T>[] | (() => Option<T>[]
   const element = h('button', { type: 'button', className: 'pm-pick ' + className, aria: { haspopup: 'menu', expanded: 'false' } }, text)
   element.insertAdjacentHTML('beforeend', CHEVRON)
 
-  element.onclick = (event) => {
+  let displayed: Option<T>[] = []
+  let selected: T
+  function open(instant: boolean, edge?: 'first' | 'last') {
     if (floatingFrom(element)) return void dismiss()
-    const current = get()
+    populate(list(), get(), instant, edge)
+  }
+
+  function populate(choices: Option<T>[], current: T, instant: boolean, edge?: 'first' | 'last') {
+    const refreshing = floatingFrom(element)
+    if (!choices.length || element.hidden) {
+      if (refreshing) dismiss()
+      return
+    }
+    // A live edit can add, remove or reorder roles and component exports.
+    // Preserve the keyboard cursor by value, independently of the selection.
+    const focused = refreshing ? displayed[[...menu.children].findIndex(item => item === document.activeElement)] : undefined
+    displayed = choices
+    selected = current
+    menu.setAttribute('aria-label', label)
     menu.replaceChildren(
-      ...list().map((option) => {
-        const item = h('button', { type: 'button', role: 'menuitemradio', textContent: option.label, aria: { checked: String(option.value === current) } })
+      ...choices.map((option) => {
+        const item = h('button', { type: 'button', role: 'menuitemradio', tabIndex: -1, textContent: option.label, title: option.label, aria: { checked: String(option.value === current) } })
         item.onclick = (picked) => {
           byHand(picked)
           dismiss(true)
@@ -175,26 +220,72 @@ export function pick<T>(label: string, options: Option<T>[] | (() => Option<T>[]
         return item
       }),
     )
-    menu.style.minWidth = Math.max(120, element.offsetWidth) + 'px'
-    float(menu, element, { instant: event.detail === 0 })
-    ;(menu.querySelector<HTMLElement>('[aria-checked="true"]') ?? (menu.firstElementChild as HTMLElement | null))?.focus({ preventScroll: true })
-  }
-  menu.onkeydown = (event) => {
+    if (refreshing) placeFloat()
+    else float(menu, element, { instant })
     const items = [...menu.children] as HTMLElement[]
-    const at = items.indexOf(document.activeElement as HTMLElement)
-    const to = ({ ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 } as Record<string, number | undefined>)[event.key]
-    if (to === undefined) return
+    const retained = focused && items[choices.findIndex(option => option.value === focused.value)]
+    const initial = retained ?? (edge === 'last' ? items[items.length - 1] : edge === 'first' ? items[0]
+      : menu.querySelector<HTMLElement>('[aria-checked="true"]') ?? items[0])
+    initial.focus({ preventScroll: true })
+    initial.scrollIntoView({ block: 'nearest' })
+    let prefix = ''
+    let last = 0
+    menu.onkeydown = (event) => {
+      if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.key === 'Tab') {
+        dismiss(true)
+        return
+      }
+      const at = items.indexOf(document.activeElement as HTMLElement)
+      const to = ({ ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 } as Record<string, number | undefined>)[event.key]
+      if (to !== undefined) {
+        event.preventDefault()
+        items[(to + items.length) % items.length].focus()
+        prefix = ''
+      } else if (event.key.length === 1 && event.key !== ' ') {
+        // Type ahead inside the menu, including letters normally used for stage shortcuts.
+        event.preventDefault()
+        event.stopPropagation()
+        const letter = event.key.toLowerCase()
+        prefix = event.timeStamp - last > 600 || prefix === letter ? letter : prefix + letter
+        last = event.timeStamp
+        const start = at + (prefix.length === 1 ? 1 : 0)
+        for (let i = 0; i < items.length; i++) {
+          const item = items[(start + i + items.length) % items.length]
+          if (item.textContent?.toLowerCase().startsWith(prefix)) {
+            item.focus()
+            break
+          }
+        }
+      }
+    }
+  }
+  element.onclick = (event) => open(!byHand(event))
+  element.onkeydown = (event) => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
     event.preventDefault()
-    items[(to + items.length) % items.length].focus()
+    open(true, event.key === 'ArrowDown' ? 'first' : 'last')
   }
 
   return {
     element,
     sync() {
       const value = get()
-      const shown = list().find((option) => option.value === value)?.label ?? (value == null || value === '' ? '—' : String(value))
+      const choices = list()
+      const shown = choices.find((option) => option.value === value)?.label ?? (value == null || value === '' ? '—' : String(value))
       text.textContent = shown
       element.setAttribute('aria-label', `${label}: ${shown}`)
+      if (!floatingFrom(element)) return
+      if (element.hidden || choices.length !== displayed.length ||
+          choices.some(({ value, label }, i) => value !== displayed[i].value || label !== displayed[i].label)) {
+        populate(choices, value, true)
+      } else if (selected !== value) {
+        choices.forEach((choice, i) => {
+          if (choice.value === selected || choice.value === value) menu.children[i].setAttribute('aria-checked', String(choice.value === value))
+        })
+        selected = value
+      }
     },
   }
 }

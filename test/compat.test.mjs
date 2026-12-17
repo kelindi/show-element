@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { cp, mkdir, readFile, realpath } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
-import { browserPages, makeTempDir, packageRoot, runCli, startCli, writeFiles } from './helpers.mjs'
+import { browserPages, freePort, makeTempDir, packageRoot, runCli, startCli, writeFiles } from './helpers.mjs'
 
 const bundledReact = await realpath(join(packageRoot, 'node_modules/react'))
 const newPage = browserPages()
@@ -20,6 +20,9 @@ const counter = `
 async function clickCounter(t, url) {
   const page = await newPage(t)
   const errors = []
+  page.on('response', response => {
+    if (response.status() >= 400) errors.push(response.status() + ' ' + response.url())
+  })
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (message) => message.type() === 'error' && errors.push(message.text()))
   await page.goto(url)
@@ -49,6 +52,9 @@ test('standalone preview renders with the project’s own React copy', { timeout
   await writeFiles(project, {
     'package.json': JSON.stringify({ name: 'own-react', private: true, dependencies: { react: '*', 'react-dom': '*' } }),
     'src/Counter.jsx': counter,
+    'other/index.html': '<script type="module">import "other-page"</script>',
+    'node_modules/other-page/package.json': '{"name":"other-page","main":"index.js"}',
+    'node_modules/other-page/index.js': 'module.exports = 1',
   })
   const { url, output } = await startCli(t, project, ['src/Counter.jsx'], { timeout: 30000 })
   assert.match(await clickCounter(t, url), /^1 react@\d+\.\d+/)
@@ -56,6 +62,8 @@ test('standalone preview renders with the project’s own React copy', { timeout
     const source = await optimizedSource(project, id)
     assert.ok(!relative(join(project, 'node_modules'), source).startsWith('..'), id + ' comes from the project: ' + source)
   }
+  const metadata = JSON.parse(await readFile(join(project, 'node_modules/.vite/show-element/deps/_metadata.json'), 'utf8'))
+  assert.equal(metadata.optimized['other-page'], undefined, 'unrelated HTML is excluded from dependency scanning')
   assert.doesNotMatch(output(), /Failed to resolve dependency/)
 })
 
@@ -71,6 +79,19 @@ test('standalone preview falls back to Element’s React when the project has no
   assert.equal(await optimizedSource(project, 'react'), join(bundledReact, 'index.js'))
   // Pre-bundled up front, so the first load does not trigger a dependency reload.
   assert.doesNotMatch(output(), /Failed to resolve dependency|optimized dependencies changed/)
+})
+
+test('a second preview on an explicit port keeps its own dependency cache', async t => {
+  const project = await makeTempDir(t, 'element-concurrent-')
+  await writeFiles(project, { 'package.json': '{"name":"concurrent"}', 'Counter.jsx': counter })
+  const first = await startCli(t, project, ['Counter.jsx'])
+  const port = await freePort()
+  const second = await startCli(t, project, ['Counter.jsx', '--port', String(port)])
+  await Promise.all([clickCounter(t, first.url), clickCounter(t, second.url)])
+  const cache = join(project, 'node_modules/.vite/show-element')
+  for (const dir of [cache, join(cache, 'port-' + port)]) {
+    assert.ok(JSON.parse(await readFile(join(dir, 'deps/_metadata.json'), 'utf8')).optimized.react)
+  }
 })
 
 test('rejects React versions older than 18 with a clear message', async (t) => {
@@ -116,6 +137,7 @@ test('the npm package contains only what the CLI needs at runtime', () => {
   })
   assert.equal(result.status, 0, result.stderr)
   const files = JSON.parse(result.stdout)[0].files.map((file) => file.path)
+  assert.ok(files.includes('bin/usage.txt'))
   for (const required of ['package.json', 'README.md', 'LICENSE', 'bin/show-element.mjs', 'server.ts', 'engine/render.js', 'engine/react-deps.js', 'engine/vite/attach.ts', 'engine/shell.ts', 'ui/shell/index.html', 'ui/shell/main.ts', 'ui/shell/styles/index.css', 'skills/compare-variants/SKILL.md', 'skills/preview-component/SKILL.md']) {
     assert.ok(files.includes(required), required + ' is packed')
   }

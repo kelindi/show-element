@@ -3,7 +3,7 @@ import type { PropField, PropKind } from '../../../engine/props'
 import type { SessionPatch } from '../../../engine/session'
 import { parseHex } from '../color'
 import { h } from '../dom'
-import { type Part, pick, row, toggle } from '../kit'
+import { action, type Part, pick, row, toggle } from '../kit'
 import type { Props } from '../state'
 import { rangeReadout } from './format'
 
@@ -14,6 +14,7 @@ interface Context {
   overridden(): boolean
   set(value: unknown): void
   unset(): void
+  sample(value: unknown): void
 }
 
 /** What a text field shows: the override, or nothing so the placeholder shows the default. */
@@ -171,6 +172,68 @@ function tags(context: Context): Part {
   }
 }
 
+const sampleLabels = new Map([
+  ['sample:component', 'Component'],
+  ['sample:element', 'Element'],
+  ['sample:render', 'Render content'],
+  ['sample:label', 'Return label'],
+  ['sample:predicate', 'Return false'],
+  ['sample:ref', 'Local ref'],
+  ['sample:motion', 'Motion value'],
+  ['sample:dropdown', 'Dropdown menu'],
+  ['sample:map', 'Empty map'],
+  ['sample:set', 'Empty set'],
+])
+
+function json(context: Context): Part {
+  const editor = text(context, { area: true, format: pretty, parse: raw => raw.trim() ? JSON.parse(raw) : undefined })
+  const { name, itemSample, sample, usageSample } = context.field
+  if (sample && typeof sample === 'object' && '$showElement' in sample && typeof sample.$showElement === 'string') {
+    const label = sampleLabels.get(sample.$showElement)
+    if (label) {
+      const active = () => {
+        const value = context.value()
+        return !!value && typeof value === 'object' && '$showElement' in value &&
+          value.$showElement === sample.$showElement && Object.keys(value).length === 1
+      }
+      const control = toggle('Mock ' + name, active, on => on ? context.sample(sample) : context.unset())
+      const option = h('label', {className: 'pm-sample-option'}, control.element, h('span', {textContent: label}))
+      const element = h('div', {className: 'pm-list-editor'}, option, editor.element)
+      return {
+        element,
+        sync() {
+          // Preserve manual JSON overrides and never replace a focused draft.
+          const custom = focused(editor.element) || (context.overridden() && !active())
+          option.hidden = custom
+          editor.element.hidden = !custom
+          if (custom) editor.sync()
+          else control.sync()
+        },
+      }
+    }
+  }
+  const infer = usageSample !== undefined
+  if (!infer && itemSample === undefined) return editor
+  const empty = () => {
+    const value = context.value()
+    return value === undefined || (!infer && Array.isArray(value) && value.length === 0)
+  }
+  const add = action(infer ? 'Try inferred data' : 'Add sample item', () => {
+    if (!empty()) return
+    context.sample(infer ? usageSample : [itemSample])
+  })
+  add.setAttribute('aria-label', (infer ? 'Try inferred data for ' : 'Add sample item to ') + name)
+  if (infer) add.title = 'Guess an editable example from how the component uses ' + name
+  const element = h('div', { className: 'pm-list-editor' }, editor.element, add)
+  return {
+    element,
+    sync() {
+      editor.sync()
+      add.hidden = !empty()
+    },
+  }
+}
+
 const controls: Record<PropKind, (context: Context) => Part | Part[]> = {
   boolean: (context) => toggle(context.field.name, () => Boolean(context.value()), context.set),
   enum: (context) =>
@@ -183,12 +246,12 @@ const controls: Record<PropKind, (context: Context) => Part | Part[]> = {
   array: tags,
   string: (context) => text(context),
   text: (context) => text(context, { area: true }),
-  json: (context) => text(context, { area: true, format: pretty, parse: (raw) => (raw.trim() ? JSON.parse(raw) : undefined) }),
+  json,
 }
 const TALL = new Set<PropKind>(['text', 'array', 'json'])
 
 /** The row editing one prop, with the control its kind calls for. */
-export function propRow(field: PropField, host: { patch(body: SessionPatch): void; props(): Props }) {
+export function propRow(field: PropField, host: { patch(body: SessionPatch): void; props(): Props; filled: Map<string, string> }) {
   const { name } = field
   const overridden = () => Object.hasOwn(host.props(), name)
   const context: Context = {
@@ -196,6 +259,12 @@ export function propRow(field: PropField, host: { patch(body: SessionPatch): voi
     overridden,
     value: () => (overridden() ? host.props()[name] : field.defaultValue),
     set: (value) => host.patch({ props: { [name]: value } }),
+    sample(value) {
+      // An explicitly supplied [] belongs to the user, even if they choose
+      // to replace it. Only undo values that began as generated samples.
+      if (!overridden() || host.filled.has(name)) host.filled.set(name, JSON.stringify(value))
+      context.set(value)
+    },
     unset: () => host.patch({ unsetProps: [name] }),
   }
   const part = row(name, (controls[field.kind] ?? controls.string)(context), {

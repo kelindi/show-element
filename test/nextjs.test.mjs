@@ -2,9 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { createRequire } from 'node:module'
 import { tsImport } from 'tsx/esm/api'
-import { browserPages, freePort, linkDeps, makeTempDir, startCli, writeFiles } from './helpers.mjs'
+import { browserPages, freePort, linkDeps, makeTempDir, sendJson, startCli, writeFiles } from './helpers.mjs'
 
 const transforms = await tsImport('../engine/next-transforms.ts', import.meta.url)
 const { findGlobalCss } = await tsImport('../engine/project.ts', import.meta.url)
@@ -160,6 +161,61 @@ test('nextDefines can use a TypeScript source when a package ESM build is missin
   assert.equal((await nextDefines(app))['process.env.BUILD_LIMIT'], '"7"')
 })
 
+test('next.config.ts can use createRequire for a TS helper with extensionless workspace imports', async t => {
+  const root = await makeTempDir(t, 'element-next-require-')
+  const app = join(root, 'web')
+  await writeFiles(root, {
+    'shared/package.json': '{"name":"shared","type":"module"}',
+    'shared/src/limits.ts': 'export enum Limits { Workers = 6 }',
+    'web/package.json': '{"name":"web"}',
+    'web/next.config.ts': `import { createRequire } from 'node:module'
+      import { appendFileSync } from 'node:fs'
+      appendFileSync(__dirname + '/runs', 'x')
+      const load = createRequire(__filename)
+      const { workers } = load('./helpers/build.ts')
+      export default { env: { WORKERS: workers } }`,
+    'web/helpers/build.ts': "import { Limits } from 'shared/src/limits'; export const workers = Limits.Workers",
+  })
+  await mkdir(join(app, 'node_modules'))
+  await symlink(join(root, 'shared'), join(app, 'node_modules/shared'), 'junction')
+  assert.equal((await nextDefines(app))['process.env.WORKERS'], '"6"')
+  const { readFile } = await import('node:fs/promises')
+  assert.equal(await readFile(join(app, 'runs'), 'utf8'), 'x')
+})
+
+test('ESM Next configs with createRequire keep top-level await and import.meta.url', async t => {
+  const root = await makeTempDir(t, 'element-next-esm-config-')
+  await writeFiles(root, {
+    'package.json': '{"type":"module"}',
+    'next.config.ts': `import { createRequire } from 'node:module'
+      const load = createRequire(import.meta.url)
+      const value: string = await Promise.resolve(load('./value.json').name)
+      export default { env: { PREVIEW_NAME: value } }`,
+    'value.json': '{"name":"ESM"}',
+  })
+  assert.equal((await nextDefines(root))['process.env.PREVIEW_NAME'], '"ESM"')
+})
+
+test('a stalled Next config function times out and retains public env values', { timeout: 4000 }, async t => {
+  const root = await makeTempDir(t, 'element-next-timeout-')
+  await writeFiles(root, {
+    '.env': 'NEXT_PUBLIC_LABEL=Visible',
+    'next.config.mjs': `export default () => {
+        process.emit('element:test-config-started')
+        return new Promise(() => {})
+      }`,
+  })
+  const started = new Promise(resolve => process.once('element:test-config-started', resolve))
+  const warning = t.mock.method(console, 'warn', () => {})
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const pending = nextDefines(root)
+  await started
+  t.mock.timers.tick(10001)
+  const define = await pending
+  assert.equal(define['process.env.NEXT_PUBLIC_LABEL'], '"Visible"')
+  assert.match(warning.mock.calls[0].arguments[0], /next.config.*longer than/)
+})
+
 test('Next preview resolves extensionless workspace sources in components and next.config.ts', { timeout: 60000 }, async (t) => {
   const root = await makeTempDir(t, 'element-next-workspace-')
   const app = join(root, 'apps/web')
@@ -190,6 +246,45 @@ test('Next preview resolves extensionless workspace sources in components and ne
   await page.goto(server.url)
   const frame = page.frameLocator('iframe[title="Component preview"]')
   assert.equal(await frame.getByTestId('docs').textContent(), '/docs|4')
+})
+
+test('Tailwind v3 compiles off the server thread and template changes invalidate the CSS', { timeout: 45000 }, async t => {
+  const project = await makeTempDir(t, 'element-tailwind-worker-')
+  await linkDeps(project)
+  // Use Vite's real PostCSS, with a small Tailwind-compatible visitor reporting its tracked file.
+  const fromVite = createRequire(import.meta.resolve('vite'))
+  await symlink(dirname(fromVite.resolve('postcss/package.json')), join(project, 'node_modules/postcss'), 'junction')
+  await writeFiles(project, {
+    'package.json': '{"name":"preview","dependencies":{"next":"*","react":"*","react-dom":"*","tailwindcss":"^3.4.0"}}',
+    'postcss.config.cjs': 'module.exports = { plugins: { tailwindcss: {} } }',
+    'node_modules/tailwindcss/package.json': '{"name":"tailwindcss","version":"3.4.18","main":"index.js"}',
+    'node_modules/tailwindcss/index.js': `
+      const { isMainThread } = require('node:worker_threads')
+      const { readFileSync } = require('node:fs')
+      const path = require('node:path')
+      module.exports = () => ({ postcssPlugin: 'tailwindcss', plugins: [async (root, result) => {
+        const file = path.resolve('template.txt')
+        result.messages.push({ type: 'dependency', file })
+        const value = isMainThread ? '0' : readFileSync(file, 'utf8')
+        root.walkAtRules('tailwind', rule => rule.replaceWith('.chip { padding: ' + value + 'px }'))
+      }] })
+    `,
+    'template.txt': '21',
+    'styles/globals.css': '@import "./base.css";\n@tailwind utilities;',
+    'styles/base.css': '.chip { border-radius: 11px }',
+    'Card.tsx': 'export default function Card() { return <div className="chip">Chip</div> }',
+  })
+  const { url } = await startCli(t, project, ['Card.tsx'])
+  const page = await newPage(t)
+  await page.goto(url)
+  const chip = page.frameLocator('iframe').getByText('Chip', { exact: true })
+  await chip.waitFor()
+  assert.deepEqual(await chip.evaluate(el => [getComputedStyle(el).padding, getComputedStyle(el).borderRadius]), ['21px', '11px'])
+  await writeFiles(project, { 'template.txt': '35' })
+  await page.waitForFunction(() => {
+    const chip = document.querySelector('iframe')?.contentDocument?.querySelector('.chip')
+    return chip && getComputedStyle(chip).padding === '35px'
+  }, null, { timeout: 8000 })
 })
 
 test('loadPostcssPlugins pins Tailwind v4 scanning to the project root', async (t) => {
@@ -425,4 +520,133 @@ test('rootFontsModule is empty without next/font in root layouts', async (t) => 
   const app = await makeTempDir(t, 'element-next-nofonts-')
   await writeFiles(app, { 'app/layout.tsx': `import './globals.css'\nexport default function L({ children }) { return children }` })
   assert.equal(await rootFontsModule(app), null)
+})
+
+test('optional Tailwind startup cache restores watches and rejects stale templates or corrupt CSS', { timeout: 60000 }, async t => {
+  const project = await makeTempDir(t, 'element-tailwind-cache-')
+  await linkDeps(project)
+  const fromVite = createRequire(import.meta.resolve('vite'))
+  await symlink(dirname(fromVite.resolve('postcss/package.json')), join(project, 'node_modules/postcss'), 'junction')
+  const { readFile, readdir, unlink } = await import('node:fs/promises')
+  await writeFiles(project, {
+    'package.json': '{"name":"preview","dependencies":{"next":"*","react":"*","react-dom":"*","tailwindcss":"^3.4.0"}}',
+    'postcss.config.cjs': 'module.exports = { plugins: { tailwindcss: {} } }',
+    'node_modules/tailwindcss/package.json': '{"name":"tailwindcss","version":"3.4.18","main":"index.js"}',
+    'node_modules/tailwindcss/index.js': `
+      const fs = require('node:fs')
+      const { resolve } = require('node:path')
+      module.exports = () => ({ postcssPlugin: 'tailwindcss', plugins: [async (root, result) => {
+        fs.appendFileSync('runs', 'x')
+        const dir = resolve('templates')
+        result.messages.push({ type: 'dir-dependency', dir, glob: '**/*.tsx' })
+        result.messages.push({ type: 'dependency', file: resolve('size.txt') })
+        const value = Number(fs.readFileSync('size.txt')) + fs.readdirSync(dir).length
+        root.walkAtRules('tailwind', rule => rule.replaceWith('.chip { padding: ' + value + 'px }'))
+      }] })
+    `,
+    'size.txt': '20',
+    'templates/a.tsx': 'a',
+    'styles/globals.css': '@tailwind utilities;',
+    'Card.tsx': 'export default function Card() { return <div className="chip">Chip</div> }',
+  })
+  const page = await newPage(t)
+  const wait = size => page.waitForFunction(expected => {
+    const chip = document.querySelector('iframe')?.contentDocument?.querySelector('.chip')
+    return chip && getComputedStyle(chip).padding === expected
+  }, size + 'px', { timeout: 8000 })
+  const runs = async () => (await readFile(join(project, 'runs'), 'utf8')).length
+  let pane = 0
+  const launch = async (size, enabled = true, theme = 'day') => {
+    const env = { ...process.env, REX_BLOCK: String(++pane), PREVIEW_THEME: theme, ELEMENT_TAILWIND_CACHE: enabled ? '1' : '0' }
+    const server = await startCli(t, project, ['Card.tsx', '--port', String(await freePort())], { env })
+    await page.goto(server.url)
+    await wait(size)
+    return async () => {
+      await page.goto('about:blank')
+      await server.stop()
+    }
+  }
+  await (await launch(21))()
+  assert.equal(await runs(), 1)
+  const stop = await launch(21)
+  assert.equal(await runs(), 1)
+  await writeFiles(project, { 'size.txt': '30' })
+  await wait(31)
+  await stop()
+  await (await launch(31))()
+  const baseline = await runs()
+  await writeFiles(project, { 'templates/b.tsx': 'b' })
+  await (await launch(32))()
+  await unlink(join(project, 'templates/a.tsx'))
+  await (await launch(31))()
+  assert.equal(await runs(), baseline + 2)
+  const dir = join(project, 'node_modules/.vite/show-element/styles')
+  const [file] = await readdir(dir)
+  await writeFiles(dir, { [file]: '{' })
+  await (await launch(31))()
+  await (await launch(31, false))()
+  assert.equal(await runs(), baseline + 4)
+  await writeFiles(project, { 'templates/b.tsx': 'c' })
+  await (await launch(31))()
+  assert.equal(await runs(), baseline + 5)
+  await (await launch(31, true, 'night'))()
+  assert.equal(await runs(), baseline + 6)
+})
+
+test('preview routes update Next hooks and the frame hash without navigating', { timeout: 30000 }, async t => {
+  const project = await makeTempDir(t, 'element-next-route-')
+  await linkDeps(project)
+  await writeFiles(project, {
+    'package.json':'{"name":"route","dependencies":{"next":"*","react":"*","react-dom":"*"}}',
+    'Screen.jsx':`
+      import Router, {useRouter} from 'next/router'
+      import {usePathname, useSearchParams} from 'next/navigation'
+      export default function Screen(props) {
+        const r = useRouter()
+        return <p>{[Router.route,r.asPath,usePathname(),useSearchParams().get('q'),JSON.stringify(r.query),location.hash,Object.keys(props).length].join('|')}</p>
+      }
+    `,
+  })
+  const {url,api} = await startCli(t,project,['Screen.jsx','--props',JSON.stringify({$showElementRoute:'/search?q=a&q=b#tab'})],{withApi:true})
+  const page = await newPage(t)
+  page.setDefaultTimeout(6000)
+  await page.goto(url)
+  const frame = page.frameLocator('iframe')
+  await frame.getByText('/search|/search?q=a&q=b#tab|/search|a|{"q":["a","b"]}|#tab|0').waitFor()
+  await sendJson(api,{props:{$showElementRoute:'/other?q=two+words'}})
+  await frame.getByText('/other|/other?q=two+words|/other|two words|{"q":"two words"}||0').waitFor()
+  await sendJson(api,{props:{$showElementRoute:'//example.com'}})
+  await frame.getByText('Invalid preview route').waitFor()
+  await sendJson(api,{unsetProps:['$showElementRoute']})
+  await frame.getByText('/|/|/||{}||0').waitFor()
+  assert.equal(new URL(page.url()).hash,'')
+})
+
+test('next/head adds passive preview metadata, skips active tags and cleans up', {timeout:30000}, async t => {
+  const project = await makeTempDir(t,'element-metadata-')
+  await linkDeps(project)
+  await writeFiles(project,{
+    'package.json':'{"name":"metadata","dependencies":{"next":"*","react":"*","react-dom":"*"}}',
+    'Metadata.jsx':`
+      import Head from 'next/head'
+      import Script from 'next/script'
+      export default function Metadata({hidden}) {
+        if(hidden)return <p>Closed</p>
+        return <><Script src="/external.js"/><Head><title>Preview title</title><><meta name="description" content="Preview description"/></>
+          <script src="/external.js"/><meta httpEquiv="refresh" content="0;url=/outside"/>
+        </Head></>
+      }`,
+  })
+  const {url,api} = await startCli(t,project,['Metadata.jsx'],{withApi:true})
+  const page = await newPage(t)
+  page.setDefaultTimeout(6000)
+  await page.goto(url)
+  const frame = page.frameLocator('iframe')
+  await frame.locator('template[data-element-script="/external.js"]').waitFor({state:'attached'})
+  await frame.locator('meta[name=description]').waitFor({state:'attached'})
+  assert.equal(await frame.locator('html').evaluate(el=>el.ownerDocument.title),'Preview title')
+  assert.equal(await frame.locator('script[src="/external.js"],meta[http-equiv="refresh"]').count(),0)
+  await sendJson(api,{props:{hidden:true}})
+  await frame.getByText('Closed').waitFor()
+  await frame.locator('meta[name=description]').waitFor({state:'detached'})
 })

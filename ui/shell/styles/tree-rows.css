@@ -1,0 +1,132 @@
+/* Both directory views use the same search and row interactions. */
+:is(.tree-head, #files) .pm-filter {
+  padding-right: 5px;
+  gap: 6px;
+}
+:is(.tree-head, #files) .pm-filter kbd {
+  flex: none;
+  text-align: center;
+  font: 12px/18px var(--sans);
+  width: 18px;
+  margin-inline: 3px;
+  border-radius: 5px;
+  color: var(--dim);
+  box-shadow: inset 0 0 0 1px var(--ring);
+}
+.tree-clear {
+  padding: 0;
+  flex: 0 0 24px;
+  display: grid;
+  place-items: center;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--row-faint);
+  cursor: pointer;
+}
+.pm-filter input:placeholder-shown ~ .tree-clear,
+.pm-filter input:not(:placeholder-shown) ~ kbd { display: none }
+.pm-filter input:focus ~ kbd { visibility: hidden }
+.pm .tree-clear:focus-visible { outline-offset: -4px }
+@media (pointer: coarse) {
+  .pm-filter kbd { visibility: hidden; margin-inline: 7px }
+  .tree-clear { flex-basis: 32px; height: 30px }
+}
+
+/* Folder glyphs and hairlines don't take any width from long filenames. */
+:is(.tree, .files-rows) span::before {
+  content: '';
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  vertical-align: -2px;
+  margin-right: 6px;
+  background: var(--row-faint);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1.5 5V4c0-.83.67-1.5 1.5-1.5h3L8 4.5h5c.83 0 1.5.67 1.5 1.5v6c0 .83-.67 1.5-1.5 1.5H3c-.83 0-1.5-.67-1.5-1.5z' fill='none' stroke='black' stroke-width='1.35' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+:is(.tree, .files-rows) ul ul {
+  background: linear-gradient(var(--ring), var(--ring)) 7px center / 1px calc(100% - 8px) no-repeat;
+}
+:is(.tree, .files-rows) { position: relative; isolation: isolate }
+.tree-hover {
+  position: absolute;
+  z-index: -1;
+  border-radius: 6px;
+  pointer-events: none;
+  transform-origin: left center;
+  background: var(--row-hover);
+}
+/* Fixed row heights keep the scrollbar stable while offscreen text waits. */
+:is(.tree, .files-rows) [data-compact] a { content-visibility: auto }
+:is(.tree, .files-rows) a { -webkit-tap-highlight-color: transparent; touch-action: manipulation }
+.pm :is(.tree, .files-rows) a:focus-visible {
+  outline: 0;
+  color: var(--text);
+  background: var(--row-hover);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.tree-head:focus-within + .tree a[data-first],
+#files .pm-filter:focus-within ~ .files-rows a[data-first]:not([aria-current]) { background: var(--row-hover); color: var(--text) }
+#files .files-rows a:is([aria-current], [data-opening]) {
+  color: var(--text);
+  background: var(--row-here);
+}
+#files[aria-busy] a[aria-current] { background: transparent; color: var(--row-ink) }
+@media (hover: hover) and (pointer: fine) {
+  .tree-clear:hover { color: var(--text) }
+  :is(.tree, .files-rows) a:hover { color: var(--text) }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.tree, .files-rows) a:active:not(:focus-visible) {
+    background: var(--row-hover);
+    transform: scale(.99);
+    transition: transform 75ms var(--ease-out);
+  }
+  .tree-clear:active:not(:focus-visible) svg { transform: scale(.91) }
+}
+
+/* Keep folder labels full-width targets and leave the file names aligned. */
+button[data-folder] {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dim);
+  text-align: left;
+  cursor: pointer;
+  scroll-margin: 16px 0;
+}
+.tree button[data-folder] { scroll-margin: 120px 0 24px }
+:is(.tree, .files-rows) button[data-folder] span { min-width: 0; color: inherit; font-weight: 500 }
+button[data-folder]::before {
+  content: '';
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin: 0 0 0 5px;
+  border: solid var(--row-faint);
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+}
+button[data-folder][aria-expanded=true]::before { transform: translateY(-1px) rotate(135deg) }
+.pm button[data-folder]:focus-visible {
+  outline: none;
+  color: var(--text);
+  background: var(--row-hover);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+@media (hover: hover) and (pointer: fine) {
+  button[data-folder]:hover { background: var(--row-hover); color: var(--text) }
+}
+@media (prefers-reduced-motion: no-preference) {
+  button[data-folder]:not(:focus-visible)::before { transition: transform 125ms var(--ease-out) }
+  [data-filtering] button[data-folder]::before { transition: none }
+}
+
+.tree-fold[data-collapse] path { transform-box: fill-box; transform-origin: center; transform: scaleY(-1) }
+.tree-fold:disabled { opacity: .35; cursor: default; pointer-events: none }

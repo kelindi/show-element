@@ -18,13 +18,30 @@ export interface ShellConfig {
   exportName?: string
   props?: Record<string, unknown>
   propSchemas?: PropSchemas
+  propStream?: string
+  propVersion?: string
   /** element compare: show the session's variants side by side and collect the person's choice. */
   compare?: boolean
+  auth?: boolean
+  fileAuth?: boolean
+  sampleAuth?: Stage['auth']
+  providerInputs?: string[]
+  skipJestHooks?: boolean
+  trpcContext?: string
+  authContext?: string
+  samples?: Record<string, unknown>
+  presets?: Record<string, Record<string, unknown>>
+  samplesFile?: string
+  sampleStream?: string
+  sampleVersion?: string
+  autoFill?: boolean
+  directoryDefaults?: boolean
+  mocksFile?: string
   /**
    * The component tree, where the server has one (standalone previews): its URL, the project's name, and whether
    * the list of components beside the preview starts open (it does when the run began on a directory).
    */
-  tree?: { url: string; name: string; open: boolean }
+  tree?: { url: string; name: string; open: boolean; authScope?: string; fileId?: string }
 }
 
 const source = fileURLToPath(new URL('../ui/shell/', import.meta.url))
@@ -46,6 +63,7 @@ async function bundleShell() {
       entryPoints: ['main.ts', 'tree.ts', 'styles/index.css', 'styles/tree.css'],
       outdir: 'out',
       bundle: true,
+      minify: true,
       write: false,
       format: 'iife',
       target: 'es2022',
@@ -67,11 +85,11 @@ export async function shellPage(config: ShellConfig) {
 
 /** The page a preview frame loads, around `#root`; `head` and `body` add its scripts. */
 export function framePage(title: string, head: string, body: string) {
-  return '<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + title + ' · Element</title>'
+  return '<html data-element-preview><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + title + ' · Element</title>'
     + head + '</head><body><div id="root"></div>' + body + '</body></html>'
 }
 
 /** The component tree page: `name` heads it and `rows` is the HTML from engine/tree.ts. */
-export async function treePage(name: string, rows: string) {
-  return (await prepareShell()).tree.replaceAll('<!--tree-name-->', () => escape(name)).replace('<!--tree-rows-->', () => rows)
+export async function treePage(name: string, rows: string, version: string, scope: string) {
+  return (await prepareShell()).tree.replace('<!--tree-scope-->', scope).replace('<!--tree-version-->', version).replaceAll('<!--tree-name-->', () => escape(name)).replace('<!--tree-rows-->', () => rows)
 }

@@ -393,3 +393,78 @@ export function fontDeclarations(code: string, file: string): FontDeclaration[] 
   }
   return fonts
 }
+
+/** Standalone App Router pages receive plain route objects. Lower an async
+ * page only when all awaits read those inputs and no loader runs. Never
+ * evaluate generateStaticParams or call a server function to obtain values. */
+export function previewRoutePage(code: string, file: string) {
+  if (!/^(?:src\/)?app\/(?:.*\/)?page\.[jt]sx?$/.test(file) || !/\b(?:params|searchParams)\b/.test(code)) return code
+  const source = parseModule(code, file)
+  const page = source.statements.find((s): s is ts.FunctionDeclaration =>
+    ts.isFunctionDeclaration(s) && isDefaultExport(s))
+  if (!page?.body || page.asteriskToken || page.parameters.length !== 1) return code
+  const arg = page.parameters[0]
+  if (arg.initializer || arg.dotDotDotToken) return code
+  const params = Object.create(null)
+  for (const segment of file.split('/')) {
+    const match = /^\[(\.\.\.)?([\w-]+)\]$/.exec(segment)
+    if (!match || ['__proto__', 'constructor', 'prototype'].includes(match[2])) continue
+    const key = match[2]
+    const value = key === 'id' ? '1' : 'example'
+    params[key] = match[1] ? [value] : value
+  }
+  const defaults = new Map([['params', JSON.stringify(params)], ['searchParams', '{}']])
+  const bindings = new Set<string>()
+  const edits: [number, number, string][] = []
+  if (ts.isObjectBindingPattern(arg.name)) {
+    for (const entry of arg.name.elements) {
+      const key = entry.propertyName ?? entry.name
+      if (!ts.isIdentifier(key) || !defaults.has(key.text) || entry.dotDotDotToken || entry.initializer) continue
+      if (ts.isIdentifier(entry.name)) bindings.add(entry.name.text)
+      edits.push([entry.end, entry.end, ' = ' + defaults.get(key.text)])
+    }
+  }
+  const asyncToken = page.modifiers?.find(m => m.kind === ts.SyntaxKind.AsyncKeyword)
+  if (asyncToken) {
+    const allowed = new Set<string>()
+    for (const stmt of source.statements) {
+      if (ts.isExpressionStatement(stmt) && ts.isStringLiteral(stmt.expression)) return code
+      if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
+      const mod = stmt.moduleSpecifier.text
+      if (mod === 'server-only' || mod.startsWith('node:') || /^next\/(headers|cache|server)$/.test(mod)) return code
+      const imports = stmt.importClause?.namedBindings
+      if (!imports || !ts.isNamedImports(imports)) continue
+      for (const entry of imports.elements) {
+        const name = (entry.propertyName ?? entry.name).text
+        if ((mod === 'react/jsx-runtime' && ['jsx','jsxs'].includes(name)) ||
+            (mod === 'next/navigation' && ['redirect','notFound'].includes(name))) allowed.add(entry.name.text)
+      }
+    }
+    let awaits = 0
+    function safe(node: ts.Node): boolean {
+      if (ts.isAwaitExpression(node)) {
+        const value = node.expression
+        if (ts.isIdentifier(value) && bindings.has(value.text)) {
+          edits.push([node.getStart(source), value.getStart(source), ''])
+        } else if (ts.isIdentifier(arg.name) && ts.isPropertyAccessExpression(value) &&
+            ts.isIdentifier(value.expression) && value.expression.text === arg.name.text && defaults.has(value.name.text)) {
+          edits.push([node.getStart(source), node.end, '(' + value.getText(source) + ' ?? ' + defaults.get(value.name.text) + ')'])
+        } else return false
+        awaits++
+        return true
+      }
+      if (ts.isCallExpression(node) && (!ts.isIdentifier(node.expression) || !allowed.has(node.expression.text))) return false
+      if (ts.isFunctionLike(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node) ||
+          ts.isForOfStatement(node) || ts.isIdentifier(node) && node.text === 'process' ||
+          ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment ||
+          ts.isStringLiteral(node) && node.text === 'use server') return false
+      return !ts.forEachChild(node, child => !safe(child) || undefined)
+    }
+    if (!safe(arg.name) || !safe(page.body) || !awaits) return code
+    edits.push([asyncToken.getStart(source), asyncToken.end, ''])
+  }
+  for (const [start, end, text] of edits.sort((a,b) => b[0] - a[0])) {
+    code = code.slice(0, start) + text + code.slice(end)
+  }
+  return code
+}

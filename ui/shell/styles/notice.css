@@ -8,4 +8,22 @@
   color: #573f17;
   padding: 6px 10px;
   border-radius: 6px;
+  max-width: calc(100vw - 20px);
+  overflow-wrap: anywhere;
+  box-shadow: 0 2px 12px #0002;
+}
+#notice .connection { display: flex; align-items: center; gap: 10px }
+#notice .connection button {
+  flex: none;
+  cursor: pointer;
+  padding: 4px 8px;
+  font-weight: 600;
+  border: 1px solid #573f1733;
+  border-radius: 5px;
+  background: #ffffff99;
+}
+#notice .connection button:hover { background: white }
+body[data-mode=compare] #notice { bottom: 88px }
+@media (max-width: 760px) {
+  body[data-mode=compare] #notice { bottom: 128px }
 }

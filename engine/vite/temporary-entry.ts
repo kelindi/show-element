@@ -11,7 +11,7 @@ function readOwner(dir: string) {
   if (!lstatSync(path).isFile()) return null
   const owner = JSON.parse(readFileSync(path, 'utf8'))
   if (owner.tool !== 'element-v1' || owner.host !== hostname() || !Number.isSafeInteger(owner.pid) || owner.pid < 1) return null
-  return owner as { pid: number; id: string }
+  return owner as { pid: number; id: string; target?: string }
 }
 
 function removeOwned(dir: string, id: string) {
@@ -52,11 +52,11 @@ function recoverStaleEntries(root: string) {
   }
 }
 
-export function temporaryEntry(root: string, id: string) {
+export function temporaryEntry(root: string, id: string, target: string) {
   recoverStaleEntries(root)
   const dir = mkdtempSync(join(root, prefix))
   try {
-    writeFileSync(join(dir, marker), JSON.stringify({ tool: 'element-v1', host: hostname(), pid: process.pid, id }), { flag: 'wx' })
+    writeFileSync(join(dir, marker), JSON.stringify({ tool: 'element-v1', host: hostname(), pid: process.pid, id, target }), { flag: 'wx' })
   } catch (error) {
     rmdirSync(dir)
     throw error
@@ -73,5 +73,24 @@ export function temporaryEntry(root: string, id: string) {
       cleanup()
       process.off('exit', cleanup)
     },
+  }
+}
+
+// Standalone Vite uses appType:custom, so it doesn't serve HTML. Only admit
+// Element's own pages, without following symlinks or serving arbitrary app HTML.
+export function previewHtml(root: string, pathname: string) {
+  const match = /^\/(element-preview-[\w-]+)\/(index\.html|component\.html)$/.exec(pathname)
+  if (!match) return
+  const [, folder, name] = match
+  const dir = join(root, folder)
+  const file = join(dir, name)
+  try {
+    if (!lstatSync(dir).isDirectory()) return
+    const owner = readOwner(dir)
+    if (!owner || !lstatSync(file).isFile()) return
+    const html = readFileSync(file, 'utf8')
+    if (html.startsWith(signature(name, owner.id))) return { html, target: owner.target }
+  } catch {
+    // The attaching CLI may have stopped between requests.
   }
 }

@@ -53,9 +53,15 @@ npx --yes show-element@latest compare .element/scratch/checkout-cta.tsx --questi
 - It opens the page in the person's browser, prints `Preview <url>` (or `Element <url>`) and `API <url>` on stderr,
   then waits. Run it in the background or with a long timeout: it only ends when the person answers.
 - If your environment has its own browser or preview pane, pass `--no-open` and open the URL there instead.
+- In terminal-browser, leave the viewport matched to the pane. Use Element's device controls to check
+  widths. A fixed landscape viewport can stretch the whole comparison in a tall split.
 - After a browser opens the page, check every variant and requested state when possible. Watch stderr for
   `element compare: B failed: <error>`. Errors appear once per round after rendering. Check that the cards
   show the intended data, since a signed-out session or disabled queries can leave them empty.
+- Use `--auth signed-out` or `--auth signed-in` for an offline identity with supported auth providers.
+  Verify what each variant shows. A synthetic session cannot authorize backend requests.
+- Directory sample defaults do not apply to comparisons. Use `--props`, `--states` or a `--samples` file
+  with the project-relative variant filename in `autoFill`. Explicit state props take precedence.
 - If a variant fails, check its props and imports first. For missing context, check `element.config.*`,
   tests and stories. Reuse just the needed providers in the scratch file with local fixtures. Preserve
   existing wrappers and avoid app startup code, live credentials and writes. Save and verify again.
@@ -79,7 +85,8 @@ The command exits with one line of JSON on stdout:
 - `comment`: what they want changed, in their own words. They may refer to parts of any variant ("A's headline");
   you wrote the variants, so resolve those yourself. Follow their words over your own preferences.
 - `viewing`: what was on screen when they answered: the width they tried it at (`desktop`, `tablet` or `phone`),
-  the theme (`light` or `dark`), and the state when every variant ran in each state (otherwise null). Read
+  the theme (`light` or `dark`), and the state when every variant ran in each state (otherwise null).
+  If `viewing.auth` is present, use that mock mode or fixture name with `--auth` to reproduce the same view. Read
   their comment against it: "feels cramped" on `phone` is about the narrow layout.
 
 ## 4. Iterate or finish

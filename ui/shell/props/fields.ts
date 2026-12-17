@@ -18,10 +18,19 @@ function inferField(name: string, value: unknown): PropField {
 }
 
 /** The active export's declared props, then any other props that are set. */
-export function fieldsFor(schemas: PropSchemas, active: string | null, props: Props) {
+export function fieldsFor(schemas: PropSchemas, active: string | null, props: Props, samples?: Props, preset?: Props) {
   const declared = (active && schemas[active]) || []
   const seen = new Set(declared.map((field) => field.name))
-  const fields = [...declared]
+  const fields = declared.map(field => {
+    const explicit = preset && Object.hasOwn(preset, field.name) ? preset : undefined
+    const examples = explicit ?? samples
+    if (!field.inferred || (!explicit && field.optional) || !examples || !Object.hasOwn(examples, field.name)) return field
+    // An explicit example gives better evidence than guessing from the name.
+    // Keep objects editable as JSON even when the original guess was text.
+    const value = examples[field.name]
+    const inferred = inferField(field.name, value)
+    return { ...field, ...inferred, optional: field.optional }
+  })
   for (const [name, value] of Object.entries(props)) {
     if (seen.has(name)) continue
     seen.add(name)
@@ -30,8 +39,14 @@ export function fieldsFor(schemas: PropSchemas, active: string | null, props: Pr
   return fields
 }
 
-/** Changes whenever the rows would need to be rebuilt rather than just synced. */
-export function fieldsSignature(active: string | null, fields: PropField[]) {
-  const shape = fields.map((f) => `${f.name}:${f.kind}:${(f.options ?? []).join(',')}:${f.min ?? ''}:${f.max ?? ''}:${f.itemKind ?? ''}`)
-  return (active ?? '') + '|' + shape.join(';')
+// Schema fields keep their identity between live updates. Inferred fields
+// have no options or defaults and can be recreated on each keystroke.
+const shapes = new WeakMap<PropField, string>()
+export function fieldShape(field: PropField) {
+  let shape = shapes.get(field)
+  if (!shape) {
+    shape = JSON.stringify(field)
+    shapes.set(field, shape)
+  }
+  return shape
 }

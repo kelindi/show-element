@@ -8,6 +8,7 @@ import {
   exportedNames,
   importedNames,
   pagesServerExports,
+  previewRoutePage,
   serverActionExports,
   stripExports,
 } from './next-transforms'
@@ -267,15 +268,78 @@ export default NextLink
 export function useLinkStatus() { return { pending: false } }
 `
 
+// Isolate metadata in the preview document. Skip active resources, scripts,
+// refresh directives and application-supplied HTML.
+const nextHead = `
+import { Children, Fragment, useEffect } from 'react'
+export default function Head({ children }) {
+  useEffect(() => {
+    const nodes = []
+    function visit(child) {
+      if (!child) return
+      if (child.type === Fragment) return Children.forEach(child.props.children, visit)
+      const props = child.props
+      if (child.type === 'title') {
+        const node = document.createElement('title')
+        node.textContent = Children.toArray(props.children).filter(value =>
+          typeof value === 'string' || typeof value === 'number').join('')
+        document.head.prepend(node)
+        nodes.push(node)
+      } else if (child.type === 'meta' && (props.name || props.property) &&
+          props.name !== 'viewport' && typeof props.content === 'string') {
+        const node = document.createElement('meta')
+        if (props.name) node.name = props.name
+        if (props.property) node.setAttribute('property', props.property)
+        node.content = props.content
+        document.head.append(node)
+        nodes.push(node)
+      }
+    }
+    Children.forEach(children, visit)
+    return () => nodes.forEach(node => node.remove())
+  }, [children])
+  return null
+}
+`
+
 const nextNavigation = `
+import { useSyncExternalStore } from 'react'
 import { previewError } from '${shimPrefix}runtime'
 const noop = () => {}
-const router = { push: noop, replace: noop, back: noop, forward: noop, refresh: noop, hmrRefresh: noop, prefetch: noop }
+// Components often drive local controls through query parameters. Never
+// navigate the actual iframe or follow a request for a different page.
+const listeners = new Set()
+function subscribe(listener) {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+function updateQuery(href) {
+  if (typeof href !== 'string' || !(href.startsWith('?') || href.startsWith('/')) || href.startsWith('//')) return
+  const current = previewRoute() ?? new URL('/', location.origin)
+  let target
+  try { target = new URL(href, current) } catch { return }
+  if (target.origin !== location.origin || target.pathname !== current.pathname || target.search === current.search) return
+  const next = new URL(current)
+  next.search = target.search
+  globalThis[Symbol.for('show-element.route')] = next
+  for (const listener of listeners) listener()
+}
+const router = { push: updateQuery, replace: updateQuery, back: noop, forward: noop, refresh: noop, hmrRefresh: noop, prefetch: noop }
 export class ReadonlyURLSearchParams extends URLSearchParams {}
-const searchParams = new ReadonlyURLSearchParams()
+let previousSearch = ''
+let searchParams = new ReadonlyURLSearchParams()
+const previewRoute = () => globalThis[Symbol.for('show-element.route')]
 export function useRouter() { return router }
-export function usePathname() { return '/' }
-export function useSearchParams() { return searchParams }
+export function usePathname() { return previewRoute()?.pathname ?? '/' }
+const readSearch = () => previewRoute()?.search ?? ''
+export function useSearchParams() {
+  const search = useSyncExternalStore(subscribe, readSearch, readSearch)
+  if (search !== previousSearch) {
+    previousSearch = search
+    searchParams = new ReadonlyURLSearchParams(search)
+  }
+  return searchParams
+}
 export function useParams() { return {} }
 export function useSelectedLayoutSegment() { return null }
 export function useSelectedLayoutSegments() { return [] }
@@ -295,11 +359,35 @@ const nextRouter = `
 import { createElement } from 'react'
 const noop = () => {}
 const router = {
-  pathname: '/', route: '/', query: {}, asPath: '/', basePath: '',
+  get pathname() { return previewRoute()?.pathname ?? '/' },
+  get route() { return this.pathname },
+  get query() { return previewQuery() },
+  get asPath() {
+    const url = previewRoute()
+    return url ? url.pathname + url.search + url.hash : '/'
+  },
+  basePath: '',
   isReady: true, isFallback: false, isPreview: false, isLocaleDomain: false,
-  locale: undefined, locales: undefined, defaultLocale: undefined,
+  get locale() { return globalThis[Symbol.for('show-element.intl')]?.locale },
+  get locales() { return globalThis[Symbol.for('show-element.intl')]?.locales },
+  get defaultLocale() { return this.locales?.[0] },
   push: async () => true, replace: async () => true, reload: noop, back: noop, forward: noop,
   prefetch: async () => {}, beforePopState: noop, events: { on: noop, off: noop, emit: noop },
+}
+const previewRoute = () => globalThis[Symbol.for('show-element.route')]
+let previousRoute
+let query = {}
+function previewQuery() {
+  const url = previewRoute()
+  if (previousRoute !== url) {
+    previousRoute = url
+    const params = url?.searchParams ?? new URLSearchParams()
+    query = Object.fromEntries(Array.from(new Set(params.keys()), key => {
+      const values = params.getAll(key)
+      return [key, values.length === 1 ? values[0] : values]
+    }))
+  }
+  return query
 }
 router.router = router
 export function useRouter() { return router }
@@ -455,8 +543,13 @@ const shims: Record<string, string> = {
   'next/navigation': nextNavigation,
   'next/router': nextRouter,
   'next/compat/router': nextCompatRouter,
-  'next/head': 'export default function Head() { return null }',
-  'next/script': 'export default function Script() { return null }',
+  'next/head': nextHead,
+  'next/script': `
+    import { createElement } from 'react'
+    export default function Script({src}) {
+      return typeof src === 'string' ? createElement('template', {'data-element-script': src}) : null
+    }
+  `,
   'next/dynamic': nextDynamic,
   'next/app': nextApp,
   'next/document': nextDocument,
@@ -635,10 +728,9 @@ export function nextShimsPlugin(): Plugin[] {
         ...(/^(src\/)?pages\//.test(rel) ? pagesServerExports : []),
         ...(/^(src\/)?app\//.test(rel) ? appServerExports : []),
       ].filter((name) => code.includes(name))
-      if (!strip.length) return
-      const output = stripExports(code, file, strip)
-      // Lines and columns are preserved, so the identity map is accurate.
-      return output === null ? undefined : { code: output, map: null }
+      const stripped = strip.length ? stripExports(code, file, strip) : null
+      const output = previewRoutePage(stripped ?? code, rel)
+      return output === code ? undefined : { code: output, map: null }
     },
   }
 

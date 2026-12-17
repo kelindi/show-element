@@ -1,4 +1,5 @@
 import type { Layout, Stage } from '../../../engine/stage'
+import { authModes, showAuth } from '../auth'
 import { $, byHand, h } from '../dom'
 import type { Frame } from '../frame'
 import { action, type Option, type Part, pick, row, seg, toggle } from '../kit'
@@ -38,10 +39,9 @@ const BACKGROUNDS: Array<[string | null, string]> = [
 
 /** The Stage tab: theme, background, width, layout, grid and outlines, and how they show on the preview. */
 export function createStageControls(store: Store, frame: Frame) {
-  const defaultLayout = store.config.defaultLayout
-  const defaults: Stage = { theme: 'system', background: null, grid: 0, layout: defaultLayout }
+  const defaults: Stage = { theme: 'system', background: null, grid: 0, layout: store.config.defaultLayout }
   // The layout picked for this file is remembered in this browser, like the mark's position.
-  const layoutKey = 'show-element.layout:' + store.config.path
+  const layoutKey = () => 'show-element.layout:' + store.config.path
   let layoutRestored = false
   const overlay = $('#grid-overlay')
   // A local lens, not saved on the session.
@@ -51,7 +51,7 @@ export function createStageControls(store: Store, frame: Frame) {
 
   const stage = () => store.shownStage()
   function set(next: Partial<Stage>) {
-    if (next.layout) writeStored(layoutKey, next.layout)
+    if (next.layout) writeStored(layoutKey(), next.layout)
     store.changeStage(next)
   }
   function setOutlines(on: boolean) {
@@ -117,6 +117,16 @@ export function createStageControls(store: Store, frame: Frame) {
       row('Outlines', toggle('Element outlines', () => outlines, setOutlines), { changed: () => outlines, reset: () => setOutlines(false) }),
     ],
   ]
+  let authRow: Part | undefined
+  if (store.config.mocksFile || store.config.sampleStream || showAuth(store)) {
+    defaults.auth = 'auto'
+    const auth = () => stage().auth ?? 'auto'
+    authRow = row('Auth', pick('Auth', () => authModes(store.authSessions), auth, value => set({ auth: value })), {
+      changed: () => auth() !== 'auto',
+      reset: () => set({ auth: 'auto' }),
+    })
+    rows[0].push(authRow)
+  }
   $('#pm-tab-stage').append(...rows.map((group) => h('div', { className: 'pm-rows' }, ...group.map((part) => part.element))))
 
   const reset = action('Reset stage', (event) => {
@@ -130,6 +140,7 @@ export function createStageControls(store: Store, frame: Frame) {
 
   /** Shows the current settings in the controls. */
   function sync() {
+    if (authRow) authRow.element.hidden = !showAuth(store)
     for (const part of rows.flat()) part.sync()
     reset.disabled = !rows.flat().some((part) => part.element.hasAttribute('data-changed'))
   }
@@ -138,8 +149,8 @@ export function createStageControls(store: Store, frame: Frame) {
   function restoreLayout(shown: Stage) {
     if (layoutRestored || store.state.revision < 0) return
     layoutRestored = true
-    const remembered = readStored(layoutKey) as Layout | null | undefined
-    if (remembered && remembered !== shown.layout && shown.layout === defaultLayout && LAYOUTS.some((layout) => layout.value === remembered)) {
+    const remembered = readStored(layoutKey()) as Layout | null | undefined
+    if (remembered && remembered !== shown.layout && shown.layout === defaults.layout && LAYOUTS.some((layout) => layout.value === remembered)) {
       store.changeStage({ layout: remembered }, true)
     }
   }
@@ -149,6 +160,10 @@ export function createStageControls(store: Store, frame: Frame) {
       return outlines
     },
     applyViewport: viewport.apply,
+    changeFile() {
+      defaults.layout = store.config.defaultLayout
+      layoutRestored = false
+    },
     cycleTheme() {
       set({ theme: nextTheme(stage().theme) })
     },

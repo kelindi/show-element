@@ -72,6 +72,10 @@ const cssImportPattern = /\bimport\s+(?:['"]([^'"?]+\.(?:css|scss|sass|less))['"
 const tailwindPattern = /@import\s+['"]tailwindcss|@tailwind\s|@theme\s/
 
 interface PackageJson {
+  type?: string
+  version?: string
+  name?: string
+  sideEffects?: boolean | string[]
   dependencies?: Record<string, string>
   devDependencies?: Record<string, string>
   peerDependencies?: Record<string, string>

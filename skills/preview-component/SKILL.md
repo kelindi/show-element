@@ -12,7 +12,12 @@ and the page follows your edits as you save.
 ## 1. Open it
 
 Run from the app package, even in a monorepo. Start with the component itself and realistic sample props.
-Let Element try its built-in providers before writing any configuration.
+Let Element try its built-in providers before writing any configuration. It can find local context
+providers, Redux Toolkit stores and translation catalogs. Check the resulting data before adding a wrapper.
+
+For browsing a project, run `npx --yes show-element@latest . --no-open` and open the printed URL.
+Directory previews supply editable examples for required typed data. Use **Props → Undo samples** to
+remove them. Directory mode starts its own server and has no session API. Use a file for live API edits.
 
 ```sh
 npx --yes show-element@latest src/components/Invoice.tsx --export Invoice --props '{"status":"overdue","total":1240}'
@@ -23,6 +28,8 @@ npx --yes show-element@latest src/components/Invoice.tsx --export Invoice --prop
   changing it live. Run it in the background. Stopping the process cleans up.
 - `--open` opens the person's browser. If your environment has its own browser or preview pane, leave it off and
   open the URL there.
+- In terminal-browser, leave the viewport matched to the pane. Use Element's Stage controls to change
+  preview width. A fixed landscape viewport can stretch the whole page in a tall split.
 - Without `--export`, Element shows the default export, or the file's only component. A file with several
   components and no default opens on a list of them; pass `--export` to skip it.
 - Props are JSON. For required callbacks or JSX, pass them in a small preview component in `.element/scratch/`.
@@ -30,6 +37,17 @@ npx --yes show-element@latest src/components/Invoice.tsx --export Invoice --prop
   `--theme light|dark` change that.
 
 ## 2. Put it in the state that matters
+
+For NextAuth or Clerk React, use `--auth signed-in`, `signed-out`, or `loading`. Add `--auth-context @my-app/auth` if the app
+exports its own `AuthContext`. Switch states in the Auth menu. Use fictional sessions only.
+Clerk recovery starts signed out. Its account UI is simulated. Check the actual content after switching roles.
+
+If a component still needs data, pass `--mocks fixtures/routes.json` with entries such as
+`{"GET /api/me":{"json":{"name":"Sam"}},"GET /sample.webm":{"file":"sample.webm"}}`.
+Keep media beside the manifest. To vary a response by Auth, use a route such as
+`{"GET /api/me":{"byAuth":{"signed-in":{"json":{"name":"Sam"}},"default":{"status":401,"json":null}}}}`.
+This reloads the component frame on auth changes. Use a default for unlisted roles.
+Other requests can still reach real services.
 
 Change the running preview through the API URL instead of restarting. Send JSON:
 
@@ -56,7 +74,9 @@ curl -s "$API/render"          # latest render report from the open preview
 - If it fails, read the error panel and CLI output. Check the export, props and import paths first.
   Fix the preview inputs, then check the render again.
 - For missing context, look at the app's `element.config.*`, tests, stories and app providers. Reuse the
-  smallest relevant provider with local fixture data. Avoid live credentials, writes and app startup code.
+  smallest relevant provider with local fixture data. For a provider that only needs children and is
+  safe to run locally, try `--providers src/contexts/Theme.tsx` or
+  `--providers 'ThemeProvider=src/theme.tsx#default'` when a hook names the missing provider. Avoid live credentials, writes and app startup code.
   Keep one-off fixes in the scratch component. For shared setup, preserve existing config and extend its
   wrapper. A new app-root `element.config.tsx` default-exports `{ wrapper }`, where `wrapper` renders
   `children` inside the providers. Restart Element after adding a new config file.

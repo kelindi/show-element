@@ -4,6 +4,7 @@
 @import './panel.css';
 @import './kit.css';
 @import './hover.css';
+@import './tree-rows.css';
 @import './reduced-motion.css';
 
 html { height: auto; overflow: visible; scrollbar-gutter: stable }
@@ -11,6 +12,9 @@ body { display: block; height: auto; overflow: visible; padding: 0 24px 48px; ba
 
 /* The head stays put while the rows scroll and the filter narrows them. */
 .tree-head { position: sticky; top: 0; z-index: 1; padding: 24px 0 12px; background: var(--body) }
+.tree-head .tree-fold { float: right; margin-left: 8px; color: var(--dim) }
+.tree-head { max-width: 480px }
+.tree-head h1 span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .tree-head h1 { display: flex; align-items: center; gap: 10px; height: 30px; margin: 0 0 16px; font-size: 17px; font-weight: 600; letter-spacing: -0.01em }
 .tree-head .pm-mark { flex: none; width: 26px; height: 26px; --mark-ink: var(--text) }
 .tree-head .pm-filter { max-width: 480px; margin: 0 }
@@ -25,11 +29,8 @@ body { display: block; height: auto; overflow: visible; padding: 0 24px 48px; ba
 .tree p { padding: 5px 8px }
 .tree span { color: var(--dim) }
 .tree a { border-radius: 8px; color: var(--row-ink); text-decoration: none; scroll-margin: 120px 0 24px }
+.tree [data-filtering] a[title]::after { content: ' · ' attr(title) / ''; color: var(--dim); font-weight: 400 }
 .tree small { font-size: inherit; color: var(--row-faint) }
-.pm .tree a:is(:focus-visible, [data-first]) { outline: 0; background: var(--row-hover); color: var(--text) }
-@media (hover: hover) and (pointer: fine) {
-  .tree a:hover { background: var(--row-hover); color: var(--text) }
-}
 @media (max-width: 480px) {
   body { padding: 0 16px 32px }
 }

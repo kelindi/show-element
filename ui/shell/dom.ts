@@ -36,11 +36,13 @@ export const arrowKeys: Partial<Record<string, [number, number]>> = {
 }
 
 /** Whether a key press goes to text entry (shortcuts stand aside); toggles and radios don't count. */
-export const typingIn = (target: EventTarget | null) =>
-  target instanceof HTMLElement &&
-  (target.isContentEditable ||
-    /^(TEXTAREA|SELECT)$/.test(target.tagName) ||
-    (target instanceof HTMLInputElement && !['radio', 'checkbox', 'button', 'range', 'submit'].includes(target.type)))
+export function typingIn(target: EventTarget | null) {
+  // An iframe's input has a different HTMLInputElement constructor from the shell's.
+  const element = target as HTMLElement | null
+  return !!element && (element.isContentEditable ||
+    /^(TEXTAREA|SELECT)$/.test(element.tagName) ||
+    (element.tagName === 'INPUT' && !['radio', 'checkbox', 'button', 'range', 'submit'].includes((element as HTMLInputElement).type)))
+}
 
 let keyed = false
 
